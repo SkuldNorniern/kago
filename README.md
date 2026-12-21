@@ -1,8 +1,9 @@
 # kago
 
-Kago turns a small text file, the `Kagofile`, into a Windows setup program, and on a Mac into `.app` bundles in a disk image. Installs keep a receipt: uninstall removes exactly what was put there, a failed install undoes itself, and repair and upgrade work in place.
+kago makes a Windows setup from a small text file, the `Kagofile`. on a Mac it makes `.app` bundles in a disk image.
+every install keeps a receipt, so uninstall removes only what it put there. a failed install undoes itself, and repair and upgrade work in place.
 
-The setup comes in two looks, **modern** and **native** (NSIS-style), in English, Korean and Japanese.
+setup has two looks, `modern` and `native` (like NSIS), in English, Korean and Japanese.
 
 <p>
   <img src="assets/setup-welcome.png" width="420" alt="Setup welcome page with install folder and components">
@@ -15,7 +16,7 @@ The setup comes in two looks, **modern** and **native** (NSIS-style), in English
 
 ## Install
 
-Rust 1.90 or newer:
+needs Rust 1.90 or newer.
 
 ```sh
 cargo install --git https://github.com/SkuldNorniern/kago
@@ -29,7 +30,8 @@ kago check    # errors point at line and column
 kago build    # runs the build lines, writes dist/<Name>-<version>-setup-windows-x86_64.exe
 ```
 
-Set your package id and `publisher` in the Kagofile before the first build. `kago status` lists installs; `kago uninstall <package-id>` removes one.
+set your own package id and `publisher` in the Kagofile before the first build.
+`kago status` lists installs and `kago uninstall <package-id>` removes one.
 
 ## A Kagofile
 
@@ -55,7 +57,8 @@ component desktop "Desktop shortcut" off
   shortcut desktop
 ```
 
-It can also do components, suites (one setup per group of components), downloads pinned by sha256, prerequisites, setup pages that ask for input, JSON, registry and environment settings, services, firewall rules, drivers, file types, updates from GitHub or a feed, branding and Authenticode signing. See the [Kagofile reference](docs/kagofile.md).
+there is more: components, suites (one setup per group of components), downloads pinned by sha256, prerequisites, setup pages that ask for input, JSON, registry and environment settings, services, firewall rules, drivers, file types, updates from GitHub or a feed, brand and Authenticode signing.
+all of it is in the [Kagofile reference](docs/kagofile.md).
 
 ## Commands
 
@@ -72,7 +75,7 @@ kago update [<package-id>] [--check] [--silent]
 kago version
 ```
 
-A built setup runs silently with `--silent` (or `/S`); see [setup command line](docs/kagofile.md#setup-command-line).
+a built setup runs without a window with `--silent` (or `/S`), see [setup command line](docs/kagofile.md#setup-command-line).
 
 ## Not supported yet
 

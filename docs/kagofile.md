@@ -1,6 +1,6 @@
 # Kagofile reference
 
-Every statement a `Kagofile` takes. For a first setup, see the [README](../README.md).
+every statement a `Kagofile` takes. for a first setup see the [README](../README.md).
 
 The format:
 
@@ -315,8 +315,8 @@ update github SkuldNorniern/aira-studio       # the newest GitHub release
 
 With an `update` line, `kago build` writes `latest.json` next to the setup: the version, the setup's file name, sha256 and size. Publish both together:
 
-- **GitHub:** attach both files to the release. GitHub sends `releases/latest/download/latest.json` to the newest release, and the setup is taken from that same release.
-- **Your own server:** put both files in one folder and point `update feed` at the `latest.json` there. Builds for several targets add to the same `latest.json`.
+- on GitHub: attach both files to the release. GitHub sends `releases/latest/download/latest.json` to the newest release, and the setup is taken from that same release.
+- on your own server: put both files in one folder and point `update feed` at the `latest.json` there. Builds for several targets add to the same `latest.json`.
 
 Installed apps then update with the kago runtime that the setup puts in place:
 
