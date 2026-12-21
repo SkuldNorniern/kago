@@ -967,7 +967,7 @@ mod tests {
         );
         w.act(Action::SetComponent(0, false));
         assert_eq!(w.act(Action::Install), Outcome::Start);
-        assert!(w.chosen_ids().is_empty());
+        assert_eq!(w.chosen_ids().len(), 0);
     }
 
     #[test]

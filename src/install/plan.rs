@@ -1654,7 +1654,7 @@ component docs Documentation off
         assert_eq!(p.choices[2].size, 5, "docs/guide/intro.md");
 
         let defaults = p.with_defaults();
-        assert!(defaults.choices.is_empty());
+        assert_eq!(defaults.choices.len(), 0);
         assert_eq!(defaults.components, ["cli", "core"]);
         let text = defaults.to_string();
         assert!(text.contains("path      {app}/bin"), "{text}");

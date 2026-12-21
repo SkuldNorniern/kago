@@ -367,7 +367,7 @@ fn a_partial_uninstall_keeps_its_uninstaller_and_entry_to_run_again() {
     let again = uninstall(&World::id(), &w.fake, &w.store).unwrap();
     assert!(again.failed.is_empty(), "{:?}", again.failed);
     assert!(!w.app().exists());
-    assert!(w.fake.registered.borrow().is_empty());
+    assert_eq!(w.fake.registered.borrow().len(), 0);
     assert_eq!(w.store.read_receipt(&World::id()).unwrap(), None);
 }
 
@@ -390,7 +390,7 @@ fn install_then_uninstall_leaves_nothing() {
     assert_eq!(w.fake.registered.borrow().len(), 1);
     assert!(w.store.runtime_path().is_file());
     assert_eq!(w.store.read_receipt(&World::id()).unwrap(), Some(receipt));
-    assert!(w.store.journals().unwrap().is_empty());
+    assert_eq!(w.store.journals().unwrap().len(), 0);
 
     let done = uninstall(&World::id(), &w.fake, &w.store).unwrap();
     assert!(done.failed.is_empty(), "{:?}", done.failed);
@@ -398,7 +398,7 @@ fn install_then_uninstall_leaves_nothing() {
     assert!(!w.dir.join("machine/config/App").exists());
     assert!(!w.dir.join("machine/start/App.lnk").exists());
     assert_eq!(*w.fake.path.borrow(), [PathBuf::from("/already/there")]);
-    assert!(w.fake.registered.borrow().is_empty());
+    assert_eq!(w.fake.registered.borrow().len(), 0);
     assert_eq!(w.store.read_receipt(&World::id()).unwrap(), None);
     assert!(!w.store.lock_path(&World::id()).exists());
 }
@@ -461,7 +461,7 @@ fn an_entry_left_with_only_files_for_the_restart_goes_too() {
     });
     w.store.write_receipt(&rest).unwrap();
     remove_at_restart(&World::id(), &w.fake, &w.store).unwrap();
-    assert!(w.fake.registered.borrow().is_empty());
+    assert_eq!(w.fake.registered.borrow().len(), 0);
     assert_eq!(w.store.read_receipt(&World::id()).unwrap(), None);
 }
 
@@ -477,12 +477,12 @@ fn firewall_rules_come_and_go_with_installs_for_everyone() {
     assert_eq!(rule.program, w.app().join("app.exe"));
     assert!(rule.public);
     uninstall(&World::id(), &w.fake, &w.store).unwrap();
-    assert!(w.fake.firewall.borrow().is_empty());
+    assert_eq!(w.fake.firewall.borrow().len(), 0);
 
     // just for this user: no rights to add one, so none is added.
     plan.scope = Scope::User;
     install(&plan, &w.fake, &w.store, &w.dir.join("kago.exe")).unwrap();
-    assert!(w.fake.firewall.borrow().is_empty());
+    assert_eq!(w.fake.firewall.borrow().len(), 0);
 }
 
 const DRIVER: &str = "copy payload/drv -> {app}/drv\ndriver {app}/drv/x.inf\n  device Root\\X\n";
@@ -524,8 +524,8 @@ fn drivers_and_their_devices_come_and_go() {
     );
 
     uninstall(&World::id(), &w.fake, &w.store).unwrap();
-    assert!(w.fake.drivers.borrow().is_empty());
-    assert!(w.fake.devices.borrow().is_empty());
+    assert_eq!(w.fake.drivers.borrow().len(), 0);
+    assert_eq!(w.fake.devices.borrow().len(), 0);
 }
 
 #[test]
@@ -576,7 +576,7 @@ fn services_for_everyone_are_windows_services() {
     assert!(service.automatic && !service.restart_on_failure);
     assert_eq!(service.display_name, "App main");
     uninstall(&World::id(), &w.fake, &w.store).unwrap();
-    assert!(w.fake.services.borrow().is_empty());
+    assert_eq!(w.fake.services.borrow().len(), 0);
 
     // a failed install takes its service out again.
     let mut broken = plan.clone();
@@ -602,7 +602,7 @@ fn failure_rolls_everything_back() {
     assert!(!w.dir.join("machine/start/App.lnk").exists());
     assert_eq!(*w.fake.path.borrow(), [PathBuf::from("/already/there")]);
     assert_eq!(w.store.read_receipt(&World::id()).unwrap(), None);
-    assert!(w.store.journals().unwrap().is_empty());
+    assert_eq!(w.store.journals().unwrap().len(), 0);
 }
 
 #[test]
@@ -668,7 +668,7 @@ fn crash_is_rolled_back_on_next_run() {
     let recovered = recover(&w.fake, &w.store).unwrap();
     assert_eq!(recovered, [Recovered::RolledBack(World::id())]);
     assert!(!w.app().exists());
-    assert!(w.store.journals().unwrap().is_empty());
+    assert_eq!(w.store.journals().unwrap().len(), 0);
 }
 
 /// an upgrade that died after replacing a service's program: the old
@@ -721,7 +721,7 @@ fn rollback_puts_a_file_back_whose_folder_is_gone() {
     let recovered = recover(&w.fake, &w.store).unwrap();
     assert_eq!(recovered, [Recovered::RolledBack(World::id())]);
     assert_eq!(fs::read(&exe).unwrap(), b"old");
-    assert!(w.store.journals().unwrap().is_empty());
+    assert_eq!(w.store.journals().unwrap().len(), 0);
 }
 
 #[test]
@@ -772,8 +772,8 @@ fn verify_finds_missing_and_modified() {
     assert!(v.missing[0].ends_with("dark.toml"));
     // repair is the same version again.
     let again = w.install(MANIFEST).unwrap();
-    assert!(verify(&again).modified.is_empty());
-    assert!(verify(&again).missing.is_empty());
+    assert_eq!(verify(&again).modified.len(), 0);
+    assert_eq!(verify(&again).missing.len(), 0);
 }
 
 #[test]
@@ -1002,7 +1002,7 @@ fn unmet_needs_stop_before_anything_changes() {
         "{err}"
     );
     assert!(!w.app().exists());
-    assert!(w.store.journals().unwrap().is_empty());
+    assert_eq!(w.store.journals().unwrap().len(), 0);
 
     w.fake.has_steamvr = true;
     w.install(&format!(
@@ -1134,7 +1134,7 @@ fn service_starts_at_sign_in_and_survives_a_failed_upgrade() {
 
     w.fake.fail_register = false;
     uninstall(&World::id(), &w.fake, &w.store).unwrap();
-    assert!(w.fake.login.borrow().is_empty());
+    assert_eq!(w.fake.login.borrow().len(), 0);
 }
 
 #[test]
@@ -1184,7 +1184,7 @@ fn changes_are_put_back_at_uninstall() {
     assert_eq!(after["drivers"], serde_json::json!(["/someone/else"]));
     assert_eq!(after["theme"], "light", "put back as it was");
     assert_eq!(after["format"], 2, "init stays");
-    assert!(w.fake.values.borrow().is_empty());
+    assert_eq!(w.fake.values.borrow().len(), 0);
 }
 
 #[test]
@@ -1225,7 +1225,7 @@ fn a_failed_install_takes_its_changes_back() {
     plan.operations.push(op);
     assert!(install(&plan, &fake, &w.store, &w.dir.join("kago.exe")).is_err());
     assert!(!settings.exists(), "the file the install made is gone");
-    assert!(fake.values.borrow().is_empty());
+    assert_eq!(fake.values.borrow().len(), 0);
 }
 
 #[test]

@@ -139,8 +139,8 @@ mod tests {
 
     #[test]
     fn not_an_executable_imports_nothing() {
-        assert!(imports(b"hello").is_empty());
-        assert!(imports(b"MZ").is_empty());
+        assert_eq!(imports(b"hello").len(), 0);
+        assert_eq!(imports(b"MZ").len(), 0);
     }
 
     #[cfg(windows)]
