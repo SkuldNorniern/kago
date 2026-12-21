@@ -24,7 +24,7 @@ default = ["gui"]
 gui = ["dep:aurea"]
 
 [dependencies]
-aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "349386404725945a72a973faa87cbc7f739765fa", optional = true }
+aurea = { git = "https://github.com/SkuldNorniern/aurea", branch = "dev", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["preserve_order"] }
 sha2 = "0.11.0"

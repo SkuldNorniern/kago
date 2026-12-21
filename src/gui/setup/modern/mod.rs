@@ -300,11 +300,9 @@ impl State {
                 self.mouse = (-1.0, -1.0);
                 true
             }
-            WindowEvent::MouseWheel { delta_y, .. }
-                if self.session.wizard.page == Page::License =>
-            {
+            WindowEvent::Scroll(ref scroll) if self.session.wizard.page == Page::License => {
                 #[allow(clippy::cast_possible_truncation)]
-                let step = delta_y as f32 * 48.0;
+                let step = scroll.delta_y as f32;
                 self.scroll = (self.scroll - step).clamp(0.0, self.scroll_max);
                 true
             }
@@ -353,12 +351,12 @@ impl State {
         let wizard = &mut self.session.wizard;
         match key {
             KeyCode::V if typing && command => {
-                if let Some(text) = aurea::clipboard_text() {
+                if let Ok(Some(text)) = aurea::clipboard_text() {
                     wizard.paste(&text);
                 }
             }
             KeyCode::Insert if typing && modifiers.shift => {
-                if let Some(text) = aurea::clipboard_text() {
+                if let Ok(Some(text)) = aurea::clipboard_text() {
                     wizard.paste(&text);
                 }
             }

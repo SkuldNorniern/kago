@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use aurea::AureaResult;
 use aurea::render::{
-    Color, DrawingContext, Font, FontWeight, GradientStop, LinearGradient, Paint, PaintStyle, Path,
-    PathCommand, Point, Rect,
+    Color, DrawingContext, Font, FontWeight, LinearGradient, Paint, PaintStyle, Path, PathCommand,
+    Point, Rect,
 };
 
 use super::super::text::Lang;
@@ -184,20 +184,9 @@ impl Pen<'_> {
         } else {
             Point::new(area.x, area.bottom())
         };
-        let gradient = LinearGradient {
-            start: Point::new(area.x, area.y),
-            end,
-            stops: vec![
-                GradientStop {
-                    offset: 0.0,
-                    color: at(from),
-                },
-                GradientStop {
-                    offset: 1.0,
-                    color: at(to),
-                },
-            ],
-        };
+        let gradient = LinearGradient::new(Point::new(area.x, area.y), end)
+            .stop(0.0, at(from))
+            .stop(1.0, at(to));
         self.ctx.fill_linear_gradient(&gradient, area.rect())
     }
 
