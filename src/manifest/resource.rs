@@ -66,12 +66,29 @@ pub struct Component {
     pub detect: Option<Detect>,
 }
 
-/// one `dmg "<name>" <component>...` line: the macOS apps of those
-/// components go into one disk image.
+/// one `suite "<name>" <component>...` line: the components of one setup
+/// on Windows and one disk image on macOS. `dmg` is the same line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Dmg {
+pub struct Suite {
     pub name: String,
     pub components: Vec<String>,
+}
+
+impl Suite {
+    /// the name as a package id part: lowercase letters and digits, every
+    /// other run of characters one dash. empty when the name has none.
+    #[must_use]
+    pub fn slug(&self) -> String {
+        let mut out = String::new();
+        for c in self.name.chars() {
+            if c.is_ascii_alphanumeric() {
+                out.push(c.to_ascii_lowercase());
+            } else if !out.is_empty() && !out.ends_with('-') {
+                out.push('-');
+            }
+        }
+        out.trim_end_matches('-').to_owned()
+    }
 }
 
 /// one `[[files]]` entry. variants of the same thing share `logical_id`.
@@ -198,4 +215,26 @@ pub struct Icon {
     pub source: String,
     pub size: Option<u32>,
     pub when: Selector,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slug(name: &str) -> String {
+        Suite {
+            name: name.to_owned(),
+            components: Vec::new(),
+        }
+        .slug()
+    }
+
+    #[test]
+    fn suite_names_become_package_id_parts() {
+        assert_eq!(slug("Lunia Office"), "lunia-office");
+        assert_eq!(slug("Lunia  Creative!"), "lunia-creative");
+        assert_eq!(slug("  --Aurea--"), "aurea");
+        assert_eq!(slug("Sheet 2"), "sheet-2");
+        assert_eq!(slug("한글"), "");
+    }
 }

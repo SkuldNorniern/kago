@@ -17,9 +17,9 @@ use crate::manifest::schema::{
 };
 use crate::manifest::source::{Source, SourceKind, Unpack};
 use crate::manifest::{
-    Brand, BuildStep, Change, Check, Command, Detect, Dmg, Driver, Edit, Expect, Field, FieldKind,
-    FirewallRule, InputPage, Place, Prerequisite, Run, RunAt, Setting, Sign, SignKey, TIMESTAMP,
-    Value, parse_color,
+    Brand, BuildStep, Change, Check, Command, Detect, Driver, Edit, Expect, Field, FieldKind,
+    FirewallRule, InputPage, Place, Prerequisite, Run, RunAt, Setting, Sign, SignKey, Suite,
+    TIMESTAMP, Value, parse_color,
 };
 use crate::package::{Arch, Artifact, Libc, Os};
 
@@ -54,6 +54,7 @@ const STATEMENTS: &[&str] = &[
     "build",
     "page",
     "purge",
+    "suite",
     "dmg",
 ];
 
@@ -74,8 +75,10 @@ pub struct Lowered {
     pub runs: Vec<Run>,
     pub build: Vec<BuildStep>,
     pub inputs: Vec<InputPage>,
+    /// the ids of the `app` lines, in order.
+    pub apps: Vec<String>,
     pub purge: Vec<String>,
-    pub dmgs: Vec<Dmg>,
+    pub suites: Vec<Suite>,
 }
 
 /// lowers `nodes`; `base` is the Kagofile directory, for `version from`.
@@ -114,7 +117,7 @@ pub fn lower(
         build: Vec::new(),
         inputs: Vec::new(),
         purge: Vec::new(),
-        dmgs: Vec::new(),
+        suites: Vec::new(),
         services: Vec::new(),
         shortcuts: Vec::new(),
         targets: BTreeMap::new(),
@@ -199,8 +202,8 @@ struct Lower<'a> {
     build: Vec<BuildStep>,
     inputs: Vec<InputPage>,
     purge: Vec<String>,
-    /// `dmg` lines: the name, then the components' words to check.
-    dmgs: Vec<(Word, Vec<Word>)>,
+    /// `suite` lines: the name, then the components' words to check.
+    suites: Vec<(Word, Vec<Word>)>,
     services: Vec<RawService>,
     shortcuts: Vec<RawShortcut>,
     targets: BTreeMap<Os, Vec<Spanned<String>>>,
@@ -296,7 +299,7 @@ impl Lower<'_> {
             "update" => self.update(node),
             "page" => self.page(node),
             "purge" => self.purge_line(node),
-            "dmg" => self.dmg_line(node),
+            "suite" | "dmg" => self.suite_line(node),
             "build" => self.build_block(node),
             name if self.actions.contains_key(name) => self.call(node, &Scope::default(), true),
             _ => self.item(node, &Scope::default()),
@@ -711,43 +714,84 @@ impl Lower<'_> {
         self.purge.push(folder.text.clone());
     }
 
-    /// `dmg "<name>" <component>...`: the macOS apps of those components go
-    /// into one disk image, named `<name>`. without any, one image holds
-    /// every app.
-    fn dmg_line(&mut self, node: &Node) {
+    /// `suite "<name>" <component>...`: the components of one setup on
+    /// Windows and one disk image on macOS. `dmg` is the same line.
+    fn suite_line(&mut self, node: &Node) {
         self.no_children(node);
         let args = node.args();
         let Some((name, components)) = args.split_first() else {
-            return self.syntax(node.at(), "expected `dmg \"<name>\" <component>...`");
+            return self.syntax(node.at(), "expected `suite \"<name>\" <component>...`");
         };
         if components.is_empty() {
-            return self.syntax(node.at(), "expected `dmg \"<name>\" <component>...`");
+            return self.syntax(node.at(), "expected `suite \"<name>\" <component>...`");
         }
-        self.dmgs.push((name.clone(), components.to_vec()));
+        self.suites.push((name.clone(), components.to_vec()));
     }
 
-    /// the `dmg` lines, with each component checked against the Kagofile's own.
-    fn checked_dmgs(&mut self) -> Vec<Dmg> {
-        let mut dmgs = Vec::new();
-        for (name, words) in std::mem::take(&mut self.dmgs) {
+    /// the `suite` lines, with each component checked against the Kagofile's
+    /// own. a component sits in one suite at most, and with suites every
+    /// component should be in one.
+    fn checked_suites(&mut self) -> Vec<Suite> {
+        let mut suites: Vec<Suite> = Vec::new();
+        for (name, words) in std::mem::take(&mut self.suites) {
             let mut components = Vec::new();
             for word in words {
-                if self.components.iter().any(|c| *c.id.get_ref() == word.text) {
-                    components.push(word.text.clone());
-                } else {
+                if !self.components.iter().any(|c| *c.id.get_ref() == word.text) {
                     self.error(
                         diagnostic::MANIFEST_REFERENCE,
                         word.at,
-                        format!("`dmg {}` has no component `{}`", name.text, word.text),
+                        format!("`suite {}` has no component `{}`", name.text, word.text),
                     );
+                    continue;
+                }
+                let taken = suites.iter().any(|s| s.components.contains(&word.text));
+                if taken {
+                    self.error(
+                        diagnostic::MANIFEST_REFERENCE,
+                        word.at,
+                        format!("component `{}` is in more than one suite", word.text),
+                    );
+                } else {
+                    components.push(word.text.clone());
                 }
             }
-            dmgs.push(Dmg {
-                name: name.text,
+            let suite = Suite {
+                name: name.text.clone(),
                 components,
-            });
+            };
+            if suite.slug().is_empty() {
+                self.error(
+                    diagnostic::MANIFEST_VALUE,
+                    name.at,
+                    format!(
+                        "suite `{}` needs an ASCII letter or digit in its name, for its package id",
+                        name.text
+                    ),
+                );
+            } else if suites.iter().any(|s| s.slug() == suite.slug()) {
+                self.error(
+                    diagnostic::MANIFEST_DUPLICATE,
+                    name.at,
+                    format!("suite `{}` is named like another suite", name.text),
+                );
+            }
+            suites.push(suite);
         }
-        dmgs
+        if !suites.is_empty() {
+            let names: Vec<String> = self
+                .components
+                .iter()
+                .map(|c| c.id.get_ref().clone())
+                .filter(|id| !suites.iter().any(|s| s.components.contains(id)))
+                .collect();
+            for id in names {
+                self.diagnostics.0.push(Diagnostic::warning(
+                    diagnostic::MANIFEST_REFERENCE,
+                    format!("component `{id}` is in no suite, so no setup holds it"),
+                ));
+            }
+        }
+        suites
     }
 
     /// `expect <file> ["message"]`: the build fails unless the file is
@@ -2086,7 +2130,8 @@ impl Lower<'_> {
 
     fn finish(mut self) -> (Option<Lowered>, Diagnostics) {
         self.resolve_pending();
-        let dmgs = self.checked_dmgs();
+        let suites = self.checked_suites();
+        let apps: Vec<String> = self.apps.iter().map(|a| a.text.clone()).collect();
         let Some(package) = self.package.take() else {
             self.error(
                 diagnostic::MANIFEST_VALUE,
@@ -2142,7 +2187,8 @@ impl Lower<'_> {
             build: self.build,
             inputs: self.inputs,
             purge: self.purge,
-            dmgs,
+            suites,
+            apps,
         };
         (
             (!self.diagnostics.has_errors()).then_some(lowered),

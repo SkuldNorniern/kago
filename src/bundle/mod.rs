@@ -56,7 +56,7 @@ pub struct App {
     /// an `.icns` as the Kagofile names it, and its file name in Resources.
     pub icon: Option<(String, String)>,
     pub types: Vec<DocType>,
-    /// the components this app's files belong to, for `dmg` groups.
+    /// the components this app's files belong to, for `suite` groups.
     pub components: Vec<String>,
 }
 
@@ -137,7 +137,7 @@ pub fn collect(manifest: &Manifest, target: Target) -> Vec<App> {
     apps
 }
 
-/// the apps of a `dmg` group: those with a file in one of `components`.
+/// the apps of a `suite` group: those with a file in one of `components`.
 #[must_use]
 pub fn in_group<'a>(apps: &'a [App], components: &[String]) -> Vec<&'a App> {
     apps.iter()
@@ -461,8 +461,8 @@ component write \"Lunia Write\"
   open-with .docx Lunia.Write \"Lunia Write\" {app}/lunia-write.exe
   open-with .hwp Lunia.Hwp \"Lunia Write\" {app}/lunia-write.exe
 
-dmg \"Lunia Creative\" photo
-dmg \"Lunia Office\" write
+suite \"Lunia Creative\" photo
+suite \"Lunia Office\" write
 ";
 
     fn parse(source: &str) -> Manifest {
@@ -552,20 +552,20 @@ dmg \"Lunia Office\" write
     }
 
     #[test]
-    fn a_dmg_takes_the_apps_of_its_components() {
+    fn a_suite_takes_the_apps_of_its_components() {
         let m = parse(SOURCE);
         let apps = collect(&m, mac());
-        let creative = in_group(&apps, &m.dmgs[0].components);
+        let creative = in_group(&apps, &m.suites[0].components);
         assert_eq!(creative.len(), 1);
         assert_eq!(creative[0].id, "lunia-photo");
-        let office = in_group(&apps, &m.dmgs[1].components);
+        let office = in_group(&apps, &m.suites[1].components);
         assert_eq!(office.len(), 1);
         assert_eq!(office[0].id, "lunia-write");
     }
 
     #[test]
-    fn a_dmg_names_components_the_kagofile_has() {
-        let (m, d) = Manifest::parse("Kagofile", &format!("{SOURCE}dmg \"Bad\" nope\n"));
+    fn a_suite_names_components_the_kagofile_has() {
+        let (m, d) = Manifest::parse("Kagofile", &format!("{SOURCE}suite \"Bad\" nope\n"));
         assert!(m.is_none());
         assert!(d.has_errors());
     }

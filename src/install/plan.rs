@@ -2027,4 +2027,51 @@ shortcut
         assert_eq!(d.iter().next().unwrap().code, diagnostic::INSTALL_SOURCE);
         fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn a_suite_plan_holds_only_its_own_components() {
+        let dir = payload_dir("suite-plan");
+        let src = "package dev.x.suite
+  name Suite
+  version 1.0.0
+  scope user
+
+component core \"Core\"
+  app core
+    windows dist/windows-x86_64/aurea.exe
+
+component cli \"Tools\"
+  copy themes
+
+suite \"Suite Core\" core
+suite \"Suite Tools\" cli
+";
+        let m = Manifest::parse("Kagofile", src).0.unwrap();
+        let target: Target = "windows-x86_64".parse().unwrap();
+        let plan_for = |i: usize| {
+            let own = m.for_suite(&m.suites[i]).unwrap();
+            let picked = m.suites[i].components.iter().map(String::as_str);
+            let selection = Selection::with(&own, picked);
+            let r = resolve(&own, &Context::target(target), selection)
+                .0
+                .unwrap();
+            InstallPlan::build(&own, &r, target, Scope::User, dir.as_path())
+                .0
+                .unwrap()
+        };
+        let core = plan_for(0);
+        let tools = plan_for(1);
+        assert_ne!(core.package, tools.package);
+        assert_ne!(core.name, tools.name);
+        // the program belongs to core and stays out of the tools setup.
+        let program = |p: &InstallPlan| {
+            p.operations
+                .iter()
+                .filter(|op| matches!(op, Operation::InstallFile { source, .. } if source.ends_with("aurea.exe")))
+                .count()
+        };
+        assert_eq!(program(&core), 1);
+        assert_eq!(program(&tools), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

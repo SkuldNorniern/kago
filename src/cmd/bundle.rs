@@ -1,5 +1,5 @@
 //! `kago build` for macOS: an `.app` for every app with a `macos` file,
-//! then one disk image per `dmg` group, or one image for every app.
+//! then one disk image per `suite` group, or one image for every app.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -37,13 +37,18 @@ pub fn run(args: &Args, target: Target) -> Result<ExitCode, String> {
             "no app has a `macos` file for {target}; add `macos <file>` under an app"
         ));
     }
-    let groups: Vec<(String, Vec<&App>)> = if manifest.dmgs.is_empty() {
+    let groups: Vec<(String, Vec<&App>)> = if manifest.suites.is_empty() {
         vec![(manifest.package.name.clone(), apps.iter().collect())]
     } else {
         manifest
-            .dmgs
+            .suites
             .iter()
-            .map(|dmg| (dmg.name.clone(), bundle::in_group(&apps, &dmg.components)))
+            .map(|suite| {
+                (
+                    suite.name.clone(),
+                    bundle::in_group(&apps, &suite.components),
+                )
+            })
             .collect()
     };
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -51,7 +56,7 @@ pub fn run(args: &Args, target: Target) -> Result<ExitCode, String> {
     let sign = !args.flag("--no-sign");
     for (name, members) in groups {
         if members.is_empty() {
-            return Err(format!("dmg `{name}` has no app with a `macos` file"));
+            return Err(format!("suite `{name}` has no app with a `macos` file"));
         }
         let image = out.join(format!(
             "{}-{}-{target}.dmg",

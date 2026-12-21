@@ -34,9 +34,9 @@ pub use policy::{
 };
 pub use prerequisite::Prerequisite;
 pub use resource::{
-    BuildStep, Command, Component, Dmg, Expect, File, Icon, Ownership, PathEntry, PathKind,
-    PathSource, Requirement, RequirementKind, RequirementPolicy, ResourceScope, Run, RunAt,
-    Service, ServiceRestart, ServiceStart, Shortcut, ShortcutLocation,
+    BuildStep, Command, Component, Expect, File, Icon, Ownership, PathEntry, PathKind, PathSource,
+    Requirement, RequirementKind, RequirementPolicy, ResourceScope, Run, RunAt, Service,
+    ServiceRestart, ServiceStart, Shortcut, ShortcutLocation, Suite,
 };
 pub use selector::{Context, Selector};
 pub use sign::{Setting, Sign, SignKey, TIMESTAMP};
@@ -93,8 +93,11 @@ pub struct Manifest {
     /// values set in other programs' settings, the registry or the
     /// environment.
     pub changes: Vec<Change>,
-    /// disk images for macOS, one per `dmg` line; none means one for all apps.
-    pub dmgs: Vec<Dmg>,
+    /// `suite` lines: one setup on Windows and one disk image on macOS
+    /// each; none means one for the whole Kagofile.
+    pub suites: Vec<Suite>,
+    /// the ids of the `app` lines, in order; a suite's setup starts with its first.
+    pub apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +184,8 @@ impl Manifest {
             m.build = lowered.build;
             m.inputs = lowered.inputs;
             m.purge = lowered.purge;
-            m.dmgs = lowered.dmgs;
+            m.suites = lowered.suites;
+            m.apps = lowered.apps;
             m
         });
         let manifest = if diagnostics.has_errors() {
@@ -190,6 +194,60 @@ impl Manifest {
             manifest
         };
         (manifest, diagnostics)
+    }
+
+    /// the manifest one suite's setup is built from: the package under its
+    /// own id, `<package>.<slug>`, and its own name, so it installs and
+    /// uninstalls apart from the other suites. the selection narrows the
+    /// components to the suite.
+    ///
+    /// # Errors
+    ///
+    /// when the id made from the package id and the suite's name is not
+    /// valid, or when a component the suite needs (a dependency, or a
+    /// required component) sits in another suite.
+    pub fn for_suite(&self, suite: &Suite) -> Result<Self, String> {
+        let id = PackageId::new(&format!("{}.{}", self.package.id, suite.slug()))
+            .map_err(|e| format!("suite `{}`: {e}", suite.name))?;
+        let outside = |id: &str| !suite.components.iter().any(|c| c == id);
+        for id in &suite.components {
+            if let Some(dep) = self
+                .component(id)
+                .and_then(|c| c.depends.iter().find(|d| outside(d)))
+            {
+                return Err(format!(
+                    "suite `{}`: `{id}` needs `{dep}`, which sits in another suite",
+                    suite.name
+                ));
+            }
+        }
+        if let Some(required) = self
+            .components
+            .iter()
+            .find(|c| c.required && outside(&c.id))
+        {
+            return Err(format!(
+                "suite `{}`: required component `{}` sits in another suite; every setup holds it",
+                suite.name, required.id
+            ));
+        }
+        let mut manifest = self.clone();
+        manifest.package.id = id;
+        manifest.package.name.clone_from(&suite.name);
+        manifest.application.display_name.clone_from(&suite.name);
+        // the entrypoint is the suite's first app, so the setup resolves without the others.
+        manifest.application.entrypoint = self
+            .apps
+            .iter()
+            .find(|app| {
+                self.files.iter().any(|f| {
+                    f.logical_id.as_deref() == Some(app.as_str())
+                        && f.component.as_deref().is_some_and(|c| !outside(c))
+                })
+            })
+            .cloned();
+        manifest.suites.clear();
+        Ok(manifest)
     }
 
     /// reads and checks the Kagofile at `path`.
@@ -260,6 +318,22 @@ target linux setup appimage
     fn with(extra: &str) -> String {
         format!("{AUREA}\n{extra}")
     }
+
+    /// two components that need nothing from each other, each in its suite.
+    const TWO: &str = r#"package dev.eira.aurea
+  name Aurea
+  version 1.4.0
+  scope user
+
+component core "Core"
+  copy themes
+
+component cli "Tools"
+  copy themes
+
+suite "Aurea Core" core
+suite "Aurea Tools" cli
+"#;
 
     #[test]
     fn aurea_example_is_valid() {
@@ -1140,5 +1214,86 @@ require steamvr
         let line = src.lines().nth(at.line as usize - 1).unwrap();
         assert_eq!(line.trim(), "copy themes -> {nope}/themes");
         assert_eq!(at.column, 18);
+    }
+
+    #[test]
+    fn no_suite_lines_means_no_suites() {
+        let (m, codes) = check(AUREA);
+        assert!(codes.is_empty(), "{codes:?}");
+        assert_eq!(m.unwrap().suites.len(), 0);
+    }
+
+    #[test]
+    fn suite_lines_parse_and_dmg_is_the_same_line() {
+        let (m, codes) = check(&with(
+            "suite \"Aurea Core\" core\ndmg \"Aurea Tools\" cli\n",
+        ));
+        assert!(codes.is_empty(), "{codes:?}");
+        let m = m.unwrap();
+        assert_eq!(m.suites.len(), 2);
+        assert_eq!(m.suites[0].name, "Aurea Core");
+        assert_eq!(m.suites[0].components, ["core"]);
+        assert_eq!(m.suites[1].name, "Aurea Tools");
+        assert_eq!(m.suites[1].components, ["cli"]);
+    }
+
+    #[test]
+    fn a_suite_names_components_the_kagofile_has() {
+        let (m, codes) = check(&with("suite \"Aurea Core\" nope\n"));
+        assert!(m.is_none());
+        assert!(codes.contains(&diagnostic::MANIFEST_REFERENCE));
+    }
+
+    #[test]
+    fn a_component_sits_in_one_suite_at_most() {
+        let (m, codes) = check(&with("suite \"One\" core\nsuite \"Two\" core cli\n"));
+        assert!(m.is_none());
+        assert!(codes.contains(&diagnostic::MANIFEST_REFERENCE));
+    }
+
+    #[test]
+    fn suite_names_need_a_letter_and_stay_unique() {
+        let (m, codes) = check(&with("suite \"!!\" core\n"));
+        assert!(m.is_none());
+        assert!(codes.contains(&diagnostic::MANIFEST_VALUE));
+        let (m, codes) = check(&with(
+            "suite \"Aurea Core\" core\nsuite \"aurea-core\" cli\n",
+        ));
+        assert!(m.is_none());
+        assert!(codes.contains(&diagnostic::MANIFEST_DUPLICATE));
+    }
+
+    #[test]
+    fn a_component_in_no_suite_is_a_warning() {
+        let (m, codes) = check(&with("suite \"Only Core\" core\n"));
+        assert!(m.is_some());
+        assert_eq!(codes, [diagnostic::MANIFEST_REFERENCE]);
+    }
+
+    #[test]
+    fn each_suite_gets_its_own_package_id_and_name() {
+        let m = Manifest::parse("Kagofile", TWO).0.unwrap();
+        let core = m.for_suite(&m.suites[0]).unwrap();
+        let tools = m.for_suite(&m.suites[1]).unwrap();
+        assert_eq!(core.package.id.as_str(), "dev.eira.aurea.aurea-core");
+        assert_eq!(tools.package.id.as_str(), "dev.eira.aurea.aurea-tools");
+        assert_eq!(core.package.name, "Aurea Core");
+        assert_eq!(core.application.display_name, "Aurea Core");
+        assert_eq!(tools.package.name, "Aurea Tools");
+        assert_ne!(core.package.id, tools.package.id);
+        assert_eq!(core.suites.len(), 0);
+    }
+
+    #[test]
+    fn a_suite_must_hold_what_its_components_need() {
+        // cli needs core, so a suite with cli alone is refused.
+        let m = Manifest::parse("Kagofile", &with("suite \"Aurea Tools\" cli\n"))
+            .0
+            .unwrap();
+        assert!(m.for_suite(&m.suites[0]).is_err());
+        let m = Manifest::parse("Kagofile", &with("suite \"Aurea All\" core cli\n"))
+            .0
+            .unwrap();
+        assert!(m.for_suite(&m.suites[0]).is_ok());
     }
 }
