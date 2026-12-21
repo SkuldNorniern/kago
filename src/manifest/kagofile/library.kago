@@ -55,6 +55,23 @@ action file-type ext id name program description=$name icon=$program
   registry Software\Classes\$id\shell\open\command
     set @ "\"$program\" \"%1\""
 
+# a file type the program opens without taking it over: Explorer lists the
+# program under Open with, and the extension's default program stays. the
+# arguments are as for `file-type`.
+#   open-with .docx Lunia.Write "Lunia Write document" {app}/lunia-write.exe
+action open-with ext id name program description=$name icon=$program
+  registry Software\Classes\$id
+    set @ $name
+    set FriendlyTypeName $description
+  registry Software\Classes\$id\DefaultIcon
+    set @ "$icon,0"
+  registry Software\Classes\$id\shell\open\command
+    set @ "\"$program\" \"%1\""
+  registry Software\Classes\$ext\OpenWithProgids
+    set $id ""
+  registry Software\Classes\Applications\$program.name\SupportedTypes
+    set $ext ""
+
 # a URL protocol: links like aira://pair?code=1 start the program with
 # the whole link.
 #   url-protocol aira "Aira Studio" {app}/aira-studio.exe

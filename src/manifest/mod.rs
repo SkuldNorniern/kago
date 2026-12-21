@@ -670,6 +670,46 @@ page other \"Other\"
     }
 
     #[test]
+    fn open_with_lists_the_program_and_keeps_the_default() {
+        let (m, codes) = check(&with(
+            "open-with .docx Lunia.Write \"Lunia Write document\" {app}/bin/lunia-write.exe\n",
+        ));
+        assert!(codes.is_empty(), "{codes:?}");
+        let set: Vec<(String, String)> = m
+            .unwrap()
+            .changes
+            .iter()
+            .map(|c| (c.place.to_string(), c.value.to_string()))
+            .collect();
+        let has = |place: &str, value: &str| set.iter().any(|(p, v)| p == place && v == value);
+        assert!(has(
+            r"Software\Classes\.docx\OpenWithProgids Lunia.Write",
+            ""
+        ));
+        assert!(has(
+            r"Software\Classes\Applications\lunia-write.exe\SupportedTypes .docx",
+            ""
+        ));
+        assert!(has(
+            r"Software\Classes\Lunia.Write (default)",
+            "Lunia Write document"
+        ));
+        assert!(has(
+            r"Software\Classes\Lunia.Write\shell\open\command (default)",
+            "\"{app}/bin/lunia-write.exe\" \"%1\""
+        ));
+        assert!(has(
+            r"Software\Classes\Lunia.Write FriendlyTypeName",
+            "Lunia Write document"
+        ));
+        assert!(
+            !set.iter()
+                .any(|(p, _)| p == r"Software\Classes\.docx (default)"),
+            "the extension's default must stay: {set:?}"
+        );
+    }
+
+    #[test]
     fn vcredist_comes_from_the_library() {
         let (m, codes) = check(&with("vcredist vc_redist.x64.exe\n"));
         assert!(codes.is_empty(), "{codes:?}");
