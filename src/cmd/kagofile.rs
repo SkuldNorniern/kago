@@ -21,54 +21,108 @@ pub fn build(
     let Some(manifest) = load(&path) else {
         return Ok(None);
     };
+    let base = path.parent().unwrap_or(Path::new(".")).to_path_buf();
     if offer && !args.flag("--no-build") {
         let out = args.value("--out").unwrap_or("dist");
-        run_build(
-            &manifest,
-            path.parent().unwrap_or(Path::new(".")),
-            target,
-            Path::new(out),
-        )?;
+        run_build(&manifest, &base, target, Path::new(out))?;
     }
-    let requested: Option<Scope> = args.value("--scope").map(str::parse).transpose()?;
-    let selection = match args.value("--components") {
+    let selection = selection(args, &manifest)?;
+    Ok(plan_for(
+        manifest,
+        base,
+        target,
+        selection,
+        requested(args)?,
+    ))
+}
+
+/// every setup `kago build` makes for `target`: one per `suite` line, each
+/// with only its components, or one for the whole Kagofile without any.
+/// the build steps run once, first. `None` after diagnostics were printed.
+pub fn setups(args: &Args, target: Target) -> Result<Option<Vec<(Loaded, InstallPlan)>>, String> {
+    args.at_most_one()?;
+    let path = manifest_path(args.first());
+    let Some(manifest) = load(&path) else {
+        return Ok(None);
+    };
+    let base = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    if !args.flag("--no-build") {
+        let out = args.value("--out").unwrap_or("dist");
+        run_build(&manifest, &base, target, Path::new(out))?;
+    }
+    let requested = requested(args)?;
+    if manifest.suites.is_empty() {
+        let selection = selection(args, &manifest)?;
+        return Ok(plan_for(manifest, base, target, selection, requested).map(|p| vec![p]));
+    }
+    if args.value("--components").is_some() {
+        return Err(
+            "`--components` cannot be used with `suite` lines; each suite is its own setup"
+                .to_owned(),
+        );
+    }
+    if manifest.update.is_some() {
+        return Err("`update` cannot be used with `suite` lines yet: every suite would write the same latest.json".to_owned());
+    }
+    let mut setups = Vec::new();
+    for suite in &manifest.suites {
+        let own = manifest.for_suite(suite)?;
+        let selection = Selection::with(&own, suite.components.iter().map(String::as_str));
+        let Some(setup) = plan_for(own, base.clone(), target, selection, requested) else {
+            return Ok(None);
+        };
+        setups.push(setup);
+    }
+    Ok(Some(setups))
+}
+
+/// the `--scope` the person asked for, if any.
+fn requested(args: &Args) -> Result<Option<Scope>, String> {
+    args.value("--scope").map(str::parse).transpose()
+}
+
+/// the components `--components` names, or every one when it is absent:
+/// picked later by the person, or as installed now.
+fn selection(args: &Args, manifest: &Manifest) -> Result<Selection, String> {
+    match args.value("--components") {
         Some(list) => {
             let picked: Vec<&str> = list.split(',').filter(|s| !s.is_empty()).collect();
             if let Some(unknown) = picked.iter().find(|c| manifest.component(c).is_none()) {
                 return Err(format!("unknown component `{unknown}`"));
             }
-            Selection::with(&manifest, picked)
+            Ok(Selection::with(manifest, picked))
         }
-        // every one, picked later: by the person, or as installed now.
-        None => Selection::with(&manifest, manifest.components.iter().map(|c| c.id.as_str())),
-    };
+        None => Ok(Selection::with(
+            manifest,
+            manifest.components.iter().map(|c| c.id.as_str()),
+        )),
+    }
+}
 
+/// resolves `manifest` under `selection` and plans its install for `target`.
+/// `None` after diagnostics were printed.
+fn plan_for(
+    manifest: Manifest,
+    base: PathBuf,
+    target: Target,
+    selection: Selection,
+    requested: Option<Scope>,
+) -> Option<(Loaded, InstallPlan)> {
     let (resolved, diagnostics) = resolve(&manifest, &Context::target(target), selection);
     report(&diagnostics);
-    let Some(resolved) = resolved else {
-        return Ok(None);
-    };
+    let resolved = resolved?;
     let scope = match choose(&manifest.install, &resolved, requested) {
         Ok(scope) => scope,
         Err(d) => {
             eprintln!("{d}\n");
-            return Ok(None);
+            return None;
         }
     };
-    let base = path.parent().unwrap_or(Path::new("."));
-    let payload = Payload::new(&manifest, base, target);
+    let payload = Payload::new(&manifest, &base, target);
     let (plan, diagnostics) = InstallPlan::build(&manifest, &resolved, target, scope, &payload);
     drop(payload);
     report(&diagnostics);
-    Ok(plan.map(|plan| {
-        (
-            Loaded {
-                manifest,
-                base: base.to_path_buf(),
-            },
-            plan,
-        )
-    }))
+    plan.map(|plan| (Loaded { manifest, base }, plan))
 }
 
 /// the Kagofile's `build` steps for `target`, in its folder, each until

@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use kago::container::{LicenseText, Setup, SetupBrand};
 use kago::format::ico::{self, IconGroup};
 use kago::format::setup;
-use kago::install::{Sources, folder_name, hash};
+use kago::install::{InstallPlan, Sources, folder_name, hash};
 use kago::manifest::Context;
 use kago::package::{Artifact, Os, Target};
 use kago::payload::Payload;
@@ -32,23 +32,42 @@ pub fn run(args: &Args) -> Result<ExitCode, String> {
             "a {target} setup needs a kago built for {target} as its runtime; build on that machine for now"
         ));
     }
-    let Some((loaded, mut plan)) = kagofile::build(args, target, true)? else {
+    let Some(setups) = kagofile::setups(args, target)? else {
         return Ok(ExitCode::FAILURE);
     };
-    let signer = match &loaded.manifest.sign {
+    let Some((first, _)) = setups.first() else {
+        return Err("no setup to build".to_owned());
+    };
+    let signer = match &first.manifest.sign {
         Some(sign) if !args.flag("--no-sign") => {
-            Some((Signer::new(sign, &loaded.base)?, sign.programs))
+            Some((Signer::new(sign, &first.base)?, sign.programs))
         }
         _ => None,
     };
-    if let Some(warning) = icon_warning(&loaded, &plan) {
+    let out_dir = PathBuf::from(args.value("--out").unwrap_or("dist"));
+    fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+    let me = std::env::current_exe().map_err(|e| format!("cannot find kago itself: {e}"))?;
+    for (loaded, plan) in setups {
+        write_setup(&loaded, plan, target, &out_dir, signer.as_ref(), &me)?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// writes the setup exe of one `loaded` manifest and its `plan` into `out_dir`.
+fn write_setup(
+    loaded: &Loaded,
+    mut plan: InstallPlan,
+    target: Target,
+    out_dir: &Path,
+    signer: Option<&(Signer, bool)>,
+    me: &Path,
+) -> Result<(), String> {
+    if let Some(warning) = icon_warning(loaded, &plan) {
         eprintln!("warning: {warning}");
     }
     for warning in runtime_warnings(&plan) {
         eprintln!("warning: {warning}");
     }
-    let out_dir = PathBuf::from(args.value("--out").unwrap_or("dist"));
-    fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let name = folder_name(&plan.name).replace(' ', "-");
     let out = out_dir.join(format!("{name}-{}-setup-{target}.exe", plan.version));
     let scratch = out_dir.join(".kago-sign");
@@ -56,30 +75,29 @@ pub fn run(args: &Args) -> Result<ExitCode, String> {
     // removed on every exit, so a failed build leaves no scratch behind.
     let _cleanup = Scratch(vec![stub_tmp.clone(), scratch.clone()]);
 
-    let me = std::env::current_exe().map_err(|e| format!("cannot find kago itself: {e}"))?;
-    let stub: &Path = match setup::embedded(&me).map_err(|e| e.to_string())? {
+    let stub: &Path = match setup::embedded(me).map_err(|e| e.to_string())? {
         // running from a setup exe: build from its runtime part only.
         Some(embedded) => {
-            setup::extract_stub(&me, embedded, &stub_tmp).map_err(|e| e.to_string())?;
+            setup::extract_stub(me, embedded, &stub_tmp).map_err(|e| e.to_string())?;
             &stub_tmp
         }
-        None => &me,
+        None => me,
     };
-    let icon = icon(&loaded, target)?;
-    if let Some((signer, true)) = &signer {
+    let icon = icon(loaded, target)?;
+    if let Some((signer, true)) = signer {
         sign_programs(signer, &mut plan, &scratch)?;
     }
     let stub_bytes = setup::prepare_stub(stub, icon.as_ref(), &out.with_extension("stub"))
         .map_err(|e| format!("{}: {e}", out.display()))?;
-    let mut presentation = presentation(&loaded, target)?;
-    let mut assets = brand_images(&loaded, target, icon.as_ref())?;
+    let mut presentation = presentation(loaded, target)?;
+    let mut assets = brand_images(loaded, target, icon.as_ref())?;
     pick_accent(&mut presentation, &mut plan, &assets);
     for p in &plan.prerequisites {
         let bytes = fs::read(&p.source).map_err(|e| format!("{}: {e}", p.source.display()))?;
         assets.push((p.asset(), bytes));
     }
     let homepage = loaded.manifest.package.homepage.as_deref();
-    if let Some((signer, _)) = &signer {
+    if let Some((signer, _)) = signer {
         assets.extend(signed_runtimes(
             signer,
             &stub_bytes,
@@ -93,7 +111,7 @@ pub fn run(args: &Args) -> Result<ExitCode, String> {
     if stub != me {
         let _ = fs::remove_file(stub);
     }
-    let signature = match &signer {
+    let signature = match signer {
         Some((signer, _)) => {
             // an unsigned file must not pass for a finished release.
             signer
@@ -121,7 +139,7 @@ pub fn run(args: &Args) -> Result<ExitCode, String> {
             Some(false) => "signed, but Windows does not trust the certificate (a test one?)",
         }
     );
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }
 
 /// paths removed when dropped: a file or a folder, errors ignored.
