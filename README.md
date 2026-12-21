@@ -168,16 +168,30 @@ build                                            # or several under it
 - Every step gets `KAGO_PACKAGE`, `KAGO_NAME`, `KAGO_VERSION`, `KAGO_TARGET` and `KAGO_OUT` (the folder the setup goes to) in its environment.
 - A program starts directly, not through a shell; for `npm`, which is `npm.cmd` on Windows, write `cmd /c npm run build`.
 
+### suites
+
+```
+suite "Lunia Creative" photo paint design motion sound
+suite "Lunia Office" write sheet slides paper
+```
+
+`suite "<name>" <component>...` makes one setup per suite on Windows, and one disk image per suite on macOS. `dmg` is the same line, so older Kagofiles still build. Without any `suite` line, one setup (or one image) holds every component.
+
+- on Windows, `kago build` writes `dist/<Name>-<version>-setup-windows-x86_64.exe` for each suite, like `Lunia-Office-1.0.0-setup-windows-x86_64.exe`, holding only that suite's components
+- each setup has its own package id, `<package>.<slug>`: the name in lowercase with dashes, so `dev.skuld.lunia.lunia-office`. Settings › Apps shows the suite's name, and the install, receipt and uninstaller belong to that id only, so suites install, upgrade and uninstall side by side
+- the default install folder is the suite's name: `C:\Program Files\Lunia Office` (or `%LOCALAPPDATA%\Programs\Lunia Office` for `scope user`). suites get separate folders, not one shared `Lunia` folder, so removing one never touches the other's files. `{config}` and `{data}` follow the suite name too
+- uninstalling a suite removes what its own receipt holds, nothing of the other suite
+- a component belongs to one suite at most, and every component should be in one: one in no suite is left out of every setup, with a warning
+- a `needs` must be in the same suite, and a `required` component can only be in a suite when there is one suite; `kago build` says so otherwise
+- lines with no component, like a plain `copy` or a `prerequisite`, go into every suite, each in its own folder
+- `--components` does not combine with suites, and `update` is not supported with them yet: every suite would write the same `latest.json`
+- `kago install` still installs the whole Kagofile as one package; suites are for `kago build`
+
 ### macOS
 
 A `macos <file>` line under an `app` is that app's program on macOS; the `windows` lines stay as they are, and a setup for Windows never reads the `macos` ones. An `icon macos <file>.icns` under the app gives its bundle icon. Only `.icns` is used on macOS: an `.ico` is for Windows.
 
-```
-dmg "Lunia Creative" photo paint design
-dmg "Lunia Office" write sheet slides paper
-```
-
-`dmg "<name>" <component>...` puts the macOS apps of those components into one disk image. Without any `dmg` line, one image holds every app.
+The `suite` lines above say which apps share an image.
 
 On a Mac, `kago build --target macos-aarch64` (the default there) then:
 
