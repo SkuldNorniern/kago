@@ -168,6 +168,26 @@ build                                            # or several under it
 - Every step gets `KAGO_PACKAGE`, `KAGO_NAME`, `KAGO_VERSION`, `KAGO_TARGET` and `KAGO_OUT` (the folder the setup goes to) in its environment.
 - A program starts directly, not through a shell; for `npm`, which is `npm.cmd` on Windows, write `cmd /c npm run build`.
 
+### macOS
+
+A `macos <file>` line under an `app` is that app's program on macOS; the `windows` lines stay as they are, and a setup for Windows never reads the `macos` ones. An `icon macos <file>.icns` under the app gives its bundle icon. Only `.icns` is used on macOS: an `.ico` is for Windows.
+
+```
+dmg "Lunia Creative" photo paint design
+dmg "Lunia Office" write sheet slides paper
+```
+
+`dmg "<name>" <component>...` puts the macOS apps of those components into one disk image. Without any `dmg` line, one image holds every app.
+
+On a Mac, `kago build --target macos-aarch64` (the default there) then:
+
+- makes `<Name>.app` for each app, named after its component: `Contents/MacOS/<program>`, `Contents/Resources/<icon>.icns`, `Contents/Info.plist` and `PkgInfo`
+- fills the plist's `CFBundleDocumentTypes` from the app's `file-type` lines (Owner, so the app opens them by default) and `open-with` lines (Alternate, only under Open with); a `file-type` type is also declared under `UTExportedTypeDeclarations`
+- signs each bundle ad hoc, so Apple Silicon runs it; `--no-sign` leaves them unsigned
+- writes `dist/<Name>-<version>-macos-aarch64.dmg` (hdiutil, compressed) holding the `.app` bundles and an `Applications` link, so people drag the app across
+
+Only the program and its icon go into a bundle. `copy`, `shortcut`, `path`, `service`, `firewall` and the other install lines are Windows install steps and are left out. A bundle's own files (data, plugins, libraries next to the program) are not copied yet. Building a disk image needs a Mac: a Windows `kago build` only makes the setup. The bundle layout and plist are tested on Windows; the disk image and the signature are not, until run on a Mac.
+
 ### sources
 
 Files can come from somewhere other than the Kagofile's folder:
@@ -439,7 +459,7 @@ Your files are signed as copies inside the setup; the ones in your build folder 
 ```
 kago init [dir] [--id <package-id>] [--force]   starter Kagofile
 kago check [--target <t>]... [--json]           validate and resolve
-kago build [--out <dir>] [--components a,b] [--no-sign] [--no-build]   build steps, then the setup exe
+kago build [--target <t>] [--out <dir>] [--components a,b] [--no-sign] [--no-build]   build steps, then the setup exe (or on a Mac, the .app bundles and DMGs)
 kago inspect <setup.exe> [--plan] [--json]      what a built setup holds
 kago install [--components a,b] [--location <dir>] [--set field=value]   install straight from the Kagofile
 kago uninstall <package-id> [--purge]           --purge also removes the person's settings and data
@@ -487,7 +507,7 @@ Every install has `uninstall.exe` in its folder, like an NSIS uninstaller:
 
 ## Not supported yet
 
-- Linux and macOS setups, and MSI, DMG, AppImage, DEB, RPM outputs; `target` lines for them only check the Kagofile
+- Linux setups, and MSI, AppImage, DEB, RPM and macOS `pkg` outputs; `target` lines for them only check the Kagofile. macOS `.app` bundles and DMG images are built on a Mac, see [macOS](#macos)
 - building a setup for another OS or architecture than the machine running `kago build`
 - checking for updates on a schedule; the app or the person runs `kago update`
 - signed update feeds: an update is checked by the sha256 in `latest.json`, fetched over HTTPS
