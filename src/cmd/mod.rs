@@ -1,5 +1,6 @@
 mod args;
 mod build;
+mod bundle;
 mod check;
 mod init;
 mod inspect;

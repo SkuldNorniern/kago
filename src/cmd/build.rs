@@ -18,10 +18,12 @@ use super::kagofile::{self, Loaded};
 
 /// builds the setup executable for one target.
 pub fn run(args: &Args) -> Result<ExitCode, String> {
-    let target = match targets(args)?.as_slice() {
-        [one] => *one,
-        _ => return Err("`build` takes one `--target`".to_owned()),
+    let &[target] = targets(args)?.as_slice() else {
+        return Err("`build` takes one `--target`".to_owned());
     };
+    if target.os() == Os::Macos {
+        return super::bundle::run(args, target);
+    }
     if !Artifact::Setup.supports(target.os()) || target.os() != Os::Windows {
         return Err(format!("setup builds for {target} are not supported yet"));
     }
@@ -123,7 +125,7 @@ pub fn run(args: &Args) -> Result<ExitCode, String> {
 }
 
 /// paths removed when dropped: a file or a folder, errors ignored.
-struct Scratch(Vec<PathBuf>);
+pub(super) struct Scratch(pub(super) Vec<PathBuf>);
 
 impl Drop for Scratch {
     fn drop(&mut self) {

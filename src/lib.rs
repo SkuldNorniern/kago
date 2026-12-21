@@ -23,6 +23,7 @@ macro_rules! string_serde {
 
 pub(crate) use string_serde;
 
+pub mod bundle;
 pub mod container;
 pub mod diagnostic;
 pub mod format;

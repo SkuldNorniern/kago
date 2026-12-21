@@ -74,7 +74,12 @@ pub fn build(
 /// the Kagofile's `build` steps for `target`, in its folder, each until
 /// it ends. each gets the package's version, the target and where the
 /// setup goes as `KAGO_*` variables.
-fn run_build(manifest: &Manifest, base: &Path, target: Target, out: &Path) -> Result<(), String> {
+pub(super) fn run_build(
+    manifest: &Manifest,
+    base: &Path,
+    target: Target,
+    out: &Path,
+) -> Result<(), String> {
     let base = if base.as_os_str().is_empty() {
         Path::new(".")
     } else {
