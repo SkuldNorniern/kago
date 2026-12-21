@@ -109,6 +109,7 @@ impl Validator<'_> {
             build: Vec::new(),
             inputs: Vec::new(),
             purge: Vec::new(),
+            dmgs: Vec::new(),
             requirements,
             update,
             artifacts,

@@ -34,9 +34,9 @@ pub use policy::{
 };
 pub use prerequisite::Prerequisite;
 pub use resource::{
-    BuildStep, Command, Component, Expect, File, Icon, Ownership, PathEntry, PathKind, PathSource,
-    Requirement, RequirementKind, RequirementPolicy, ResourceScope, Run, RunAt, Service,
-    ServiceRestart, ServiceStart, Shortcut, ShortcutLocation,
+    BuildStep, Command, Component, Dmg, Expect, File, Icon, Ownership, PathEntry, PathKind,
+    PathSource, Requirement, RequirementKind, RequirementPolicy, ResourceScope, Run, RunAt,
+    Service, ServiceRestart, ServiceStart, Shortcut, ShortcutLocation,
 };
 pub use selector::{Context, Selector};
 pub use sign::{Setting, Sign, SignKey, TIMESTAMP};
@@ -93,6 +93,8 @@ pub struct Manifest {
     /// values set in other programs' settings, the registry or the
     /// environment.
     pub changes: Vec<Change>,
+    /// disk images for macOS, one per `dmg` line; none means one for all apps.
+    pub dmgs: Vec<Dmg>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +181,7 @@ impl Manifest {
             m.build = lowered.build;
             m.inputs = lowered.inputs;
             m.purge = lowered.purge;
+            m.dmgs = lowered.dmgs;
             m
         });
         let manifest = if diagnostics.has_errors() {

@@ -66,6 +66,14 @@ pub struct Component {
     pub detect: Option<Detect>,
 }
 
+/// one `dmg "<name>" <component>...` line: the macOS apps of those
+/// components go into one disk image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dmg {
+    pub name: String,
+    pub components: Vec<String>,
+}
+
 /// one `[[files]]` entry. variants of the same thing share `logical_id`.
 /// `source` is build-side, relative to the manifest directory; a directory
 /// source installs its whole tree under `target`.

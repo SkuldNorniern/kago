@@ -17,7 +17,7 @@ use crate::manifest::schema::{
 };
 use crate::manifest::source::{Source, SourceKind, Unpack};
 use crate::manifest::{
-    Brand, BuildStep, Change, Check, Command, Detect, Driver, Edit, Expect, Field, FieldKind,
+    Brand, BuildStep, Change, Check, Command, Detect, Dmg, Driver, Edit, Expect, Field, FieldKind,
     FirewallRule, InputPage, Place, Prerequisite, Run, RunAt, Setting, Sign, SignKey, TIMESTAMP,
     Value, parse_color,
 };
@@ -54,6 +54,7 @@ const STATEMENTS: &[&str] = &[
     "build",
     "page",
     "purge",
+    "dmg",
 ];
 
 /// kago's own checks and actions, written in Kagofile syntax.
@@ -74,6 +75,7 @@ pub struct Lowered {
     pub build: Vec<BuildStep>,
     pub inputs: Vec<InputPage>,
     pub purge: Vec<String>,
+    pub dmgs: Vec<Dmg>,
 }
 
 /// lowers `nodes`; `base` is the Kagofile directory, for `version from`.
@@ -112,6 +114,7 @@ pub fn lower(
         build: Vec::new(),
         inputs: Vec::new(),
         purge: Vec::new(),
+        dmgs: Vec::new(),
         services: Vec::new(),
         shortcuts: Vec::new(),
         targets: BTreeMap::new(),
@@ -196,6 +199,8 @@ struct Lower<'a> {
     build: Vec<BuildStep>,
     inputs: Vec<InputPage>,
     purge: Vec<String>,
+    /// `dmg` lines: the name, then the components' words to check.
+    dmgs: Vec<(Word, Vec<Word>)>,
     services: Vec<RawService>,
     shortcuts: Vec<RawShortcut>,
     targets: BTreeMap<Os, Vec<Spanned<String>>>,
@@ -291,6 +296,7 @@ impl Lower<'_> {
             "update" => self.update(node),
             "page" => self.page(node),
             "purge" => self.purge_line(node),
+            "dmg" => self.dmg_line(node),
             "build" => self.build_block(node),
             name if self.actions.contains_key(name) => self.call(node, &Scope::default(), true),
             _ => self.item(node, &Scope::default()),
@@ -705,6 +711,45 @@ impl Lower<'_> {
         self.purge.push(folder.text.clone());
     }
 
+    /// `dmg "<name>" <component>...`: the macOS apps of those components go
+    /// into one disk image, named `<name>`. without any, one image holds
+    /// every app.
+    fn dmg_line(&mut self, node: &Node) {
+        self.no_children(node);
+        let args = node.args();
+        let Some((name, components)) = args.split_first() else {
+            return self.syntax(node.at(), "expected `dmg \"<name>\" <component>...`");
+        };
+        if components.is_empty() {
+            return self.syntax(node.at(), "expected `dmg \"<name>\" <component>...`");
+        }
+        self.dmgs.push((name.clone(), components.to_vec()));
+    }
+
+    /// the `dmg` lines, with each component checked against the Kagofile's own.
+    fn checked_dmgs(&mut self) -> Vec<Dmg> {
+        let mut dmgs = Vec::new();
+        for (name, words) in std::mem::take(&mut self.dmgs) {
+            let mut components = Vec::new();
+            for word in words {
+                if self.components.iter().any(|c| *c.id.get_ref() == word.text) {
+                    components.push(word.text.clone());
+                } else {
+                    self.error(
+                        diagnostic::MANIFEST_REFERENCE,
+                        word.at,
+                        format!("`dmg {}` has no component `{}`", name.text, word.text),
+                    );
+                }
+            }
+            dmgs.push(Dmg {
+                name: name.text,
+                components,
+            });
+        }
+        dmgs
+    }
+
     /// `expect <file> ["message"]`: the build fails unless the file is
     /// there, like the manifest a driver folder must hold.
     fn expect(&mut self, node: &Node, scope: &Scope) {
@@ -911,7 +956,11 @@ impl Lower<'_> {
         };
         let when = self.when(scope, std::slice::from_ref(os));
         let source = self.reference(path);
-        if path.text.to_ascii_lowercase().ends_with(".ico") {
+        // an `.icns` is kept as a file too, for a macOS bundle's icon.
+        let image = path.text.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("ico") || ext.eq_ignore_ascii_case("icns")
+        });
+        if image {
             let file_when = self.when(scope, std::slice::from_ref(os));
             self.files.push(RawFile {
                 logical_id: Some(spanned_text(path, format!("{owner}-icon"))),
@@ -2037,6 +2086,7 @@ impl Lower<'_> {
 
     fn finish(mut self) -> (Option<Lowered>, Diagnostics) {
         self.resolve_pending();
+        let dmgs = self.checked_dmgs();
         let Some(package) = self.package.take() else {
             self.error(
                 diagnostic::MANIFEST_VALUE,
@@ -2092,6 +2142,7 @@ impl Lower<'_> {
             build: self.build,
             inputs: self.inputs,
             purge: self.purge,
+            dmgs,
         };
         (
             (!self.diagnostics.has_errors()).then_some(lowered),
