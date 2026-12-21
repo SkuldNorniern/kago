@@ -325,7 +325,7 @@ fn kagofile(dir: &Path, id: &str) -> String {
         out.push('\n');
     };
     line("# made by `kago init`. check it with `kago check`, build the setup with");
-    line("# `kago build`. every line is explained in kago's README.");
+    line("# `kago build`. every line is explained in kago's docs/kagofile.md.");
     line(&format!("package {id}"));
     line(&format!("  name {}", display_name(&name)));
     line(&format!("  version {}", project.version));
