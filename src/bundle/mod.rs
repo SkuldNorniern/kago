@@ -37,6 +37,9 @@ pub struct DocType {
     /// the type's identifier, for a type the bundle declares itself
     /// (`file-type` lines only).
     pub uti: Option<String>,
+    /// the icon its files show: an `.icns` beside the `.ico` the line names,
+    /// relative to the Kagofile, and its file name in Resources.
+    pub icon: Option<(String, String)>,
 }
 
 /// one app's bundle: what goes in it and which files it opens.
@@ -111,7 +114,7 @@ pub fn collect(manifest: &Manifest, target: Target) -> Vec<App> {
             app.name.clone_from(&component.name);
         }
     }
-    for (extension, name, rank, program) in doc_types(manifest, &cx) {
+    for (extension, name, rank, program, icon) in doc_types(manifest, &cx) {
         let program_stem = stem(basename(&program));
         let Some(app) = apps
             .iter_mut()
@@ -132,6 +135,7 @@ pub fn collect(manifest: &Manifest, target: Target) -> Vec<App> {
             name,
             rank,
             uti,
+            icon: icon.and_then(|i| icns_beside(&files, &i)),
         });
     }
     apps
@@ -145,10 +149,29 @@ pub fn in_group<'a>(apps: &'a [App], components: &[String]) -> Vec<&'a App> {
         .collect()
 }
 
-/// `(extension, shown name, rank, program path)` for each file type that a
+/// the `.icns` beside the source of the installed icon `installed`, and the
+/// name it gets in Resources. an app's own icon can have the same file name,
+/// so this one is `<name>-document.icns`.
+fn icns_beside(files: &[&File], installed: &str) -> Option<(String, String)> {
+    let name = basename(installed);
+    let source = files
+        .iter()
+        .map(|f| f.source.as_str())
+        .find(|s| has_extension(s, &["ico"]) && basename(s).eq_ignore_ascii_case(name))?;
+    Some((
+        format!("{}.icns", stem(source)),
+        format!("{}-document.icns", stem(basename(source))),
+    ))
+}
+
+/// what [`doc_types`] reads: extension, shown name, rank, program path and
+/// icon path.
+type Found = (String, String, Rank, String, Option<String>);
+
+/// `(extension, shown name, rank, program path, icon path)` for each file type that a
 /// `file-type` or `open-with` line sets. the program's registry key gives
 /// the name and the command.
-fn doc_types(manifest: &Manifest, cx: &Context<'_>) -> Vec<(String, String, Rank, String)> {
+fn doc_types(manifest: &Manifest, cx: &Context<'_>) -> Vec<Found> {
     let entries: Vec<(String, &str, &str)> = manifest
         .changes
         .iter()
@@ -190,6 +213,8 @@ fn doc_types(manifest: &Manifest, cx: &Context<'_>) -> Vec<(String, String, Rank
             shown.to_owned(),
             rank,
             program_of(command).to_owned(),
+            value(&format!("{class}\\defaulticon"), "")
+                .map(|i| i.rsplit_once(',').map_or(i, |(path, _)| path).to_owned()),
         ));
     }
     found
@@ -269,6 +294,9 @@ pub fn info_plist(app: &App) -> String {
         for ty in &app.types {
             out.push_str("\t\t<dict>\n");
             push_text(&mut out, 3, "CFBundleTypeName", &ty.name);
+            if let Some((_, icon)) = &ty.icon {
+                push_text(&mut out, 3, "CFBundleTypeIconFile", icon);
+            }
             push_text(&mut out, 3, "CFBundleTypeRole", "Editor");
             push_text(&mut out, 3, "LSHandlerRank", ty.rank.key());
             push_list(&mut out, 3, "CFBundleTypeExtensions", &[&ty.extension]);
@@ -291,6 +319,9 @@ pub fn info_plist(app: &App) -> String {
                 ty.uti.as_deref().unwrap_or_default(),
             );
             push_text(&mut out, 3, "UTTypeDescription", &ty.name);
+            if let Some((_, icon)) = &ty.icon {
+                push_text(&mut out, 3, "UTTypeIconFile", icon);
+            }
             push_list(&mut out, 3, "UTTypeConformsTo", &["public.data"]);
             out.push_str("\t\t\t<key>UTTypeTagSpecification</key>\n\t\t\t<dict>\n");
             push_list(&mut out, 4, "public.filename-extension", &[&ty.extension]);
@@ -331,7 +362,8 @@ fn escape(text: &str) -> String {
 }
 
 /// writes `<dir>/<name>.app` with the executable, the icon when the app has
-/// one, `Info.plist` and `PkgInfo`. returns the path of the bundle.
+/// one, the document icons (path and name in Resources), `Info.plist` and
+/// `PkgInfo`. returns the path of the bundle.
 ///
 /// # Errors
 ///
@@ -340,6 +372,7 @@ pub fn write_app(
     app: &App,
     exe: &Path,
     icon: Option<&Path>,
+    documents: &[(PathBuf, String)],
     dir: &Path,
 ) -> Result<PathBuf, String> {
     let bundle = dir.join(format!("{}.app", app.name));
@@ -360,6 +393,9 @@ pub fn write_app(
     if let (Some((_, name)), Some(icon)) = (&app.icon, icon) {
         let to = resources.join(name);
         fs::copy(icon, &to).map_err(|e| format!("{}: {e}", icon.display()))?;
+    }
+    for (icon, name) in documents {
+        fs::copy(icon, resources.join(name)).map_err(|e| format!("{}: {e}", icon.display()))?;
     }
     let plist = contents.join("Info.plist");
     fs::write(&plist, info_plist(app)).map_err(|e| format!("{}: {e}", plist.display()))?;
@@ -458,7 +494,8 @@ component write \"Lunia Write\"
   app lunia-write
     windows target/dist/release/lunia-write.exe
     macos target/dist/release/lunia-write
-  open-with .docx Lunia.Write \"Lunia Write\" {app}/lunia-write.exe
+  copy assets/icons/doc/lunia-photo.ico -> {app}/doc/lunia-photo.ico
+  open-with .docx Lunia.Write \"Lunia Write\" {app}/lunia-write.exe icon={app}/doc/lunia-photo.ico
   open-with .hwp Lunia.Hwp \"Lunia Write\" {app}/lunia-write.exe
 
 suite \"Lunia Creative\" photo
@@ -496,6 +533,10 @@ suite \"Lunia Office\" write
                 name: "Lunia Photo document".to_owned(),
                 rank: Rank::Owner,
                 uti: Some("dev.eira.lunia.lphoto".to_owned()),
+                icon: Some((
+                    "assets/icons/doc/lunia-photo.icns".to_owned(),
+                    "lunia-photo-document.icns".to_owned(),
+                )),
             }],
             components: vec!["photo".to_owned()],
         }
@@ -525,11 +566,17 @@ suite \"Lunia Office\" write
                 name: "Lunia Photo document".to_owned(),
                 rank: Rank::Owner,
                 uti: Some("dev.eira.lunia.lphoto".to_owned()),
+                icon: Some((
+                    "assets/icons/doc/lunia-photo.icns".to_owned(),
+                    "lunia-photo-document.icns".to_owned(),
+                )),
             }]
         );
         let write = &apps[1];
         assert_eq!(write.name, "Lunia Write");
         assert!(write.icon.is_none());
+        assert_eq!(write.types[0].icon, photo.types[0].icon);
+        assert!(write.types[1].icon.is_none(), "{:?}", write.types[1]);
         let shown: Vec<(&str, Rank, bool)> = write
             .types
             .iter()
@@ -578,6 +625,10 @@ suite \"Lunia Office\" write
             "<key>CFBundleIdentifier</key>\n\t<string>dev.eira.lunia.lunia-photo</string>"
         ));
         assert!(text.contains("<key>CFBundleIconFile</key>\n\t<string>lunia-photo.icns</string>"));
+        assert!(text.contains(
+            "<key>CFBundleTypeIconFile</key>\n\t\t\t<string>lunia-photo-document.icns</string>"
+        ));
+        assert!(text.contains("<key>UTTypeIconFile</key>"));
         assert!(text.contains("<string>Owner</string>"));
         assert!(text.contains("<string>dev.eira.lunia.lphoto</string>"));
         assert!(text.contains("<key>UTExportedTypeDeclarations</key>"));
@@ -592,6 +643,7 @@ suite \"Lunia Office\" write
                 name: "Lunia Write".to_owned(),
                 rank: Rank::Alternate,
                 uti: None,
+                icon: None,
             }],
             ..sample_app()
         };
@@ -624,7 +676,14 @@ suite \"Lunia Office\" write
         let icon = dir.join("icon-source");
         fs::write(&icon, b"icons").unwrap();
 
-        let bundle = write_app(&sample_app(), &exe, Some(&icon), &out).unwrap();
+        let bundle = write_app(
+            &sample_app(),
+            &exe,
+            Some(&icon),
+            &[(icon.clone(), "lunia-photo-document.icns".to_owned())],
+            &out,
+        )
+        .unwrap();
         assert_eq!(bundle, out.join("Lunia Photo.app"));
         assert_eq!(
             fs::read(bundle.join("Contents/MacOS/lunia-photo")).unwrap(),
@@ -633,6 +692,11 @@ suite \"Lunia Office\" write
         assert_eq!(
             fs::read(bundle.join("Contents/Resources/lunia-photo.icns")).unwrap(),
             b"icons"
+        );
+        assert!(
+            bundle
+                .join("Contents/Resources/lunia-photo-document.icns")
+                .is_file()
         );
         assert_eq!(
             fs::read_to_string(bundle.join("Contents/PkgInfo")).unwrap(),

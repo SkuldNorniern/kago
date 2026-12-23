@@ -105,6 +105,7 @@ On a Mac, `kago build --target macos-aarch64` (the default there) then:
 
 - makes `<Name>.app` for each app, named after its component: `Contents/MacOS/<program>`, `Contents/Resources/<icon>.icns`, `Contents/Info.plist` and `PkgInfo`
 - fills the plist's `CFBundleDocumentTypes` from the app's `file-type` lines (Owner, so the app opens them by default) and `open-with` lines (Alternate, only under Open with); a `file-type` type is also declared under `UTExportedTypeDeclarations`
+- gives each type its icon: the `.icns` beside the `.ico` its `icon=` line installs, like `doc/photo.icns` for `doc/photo.ico`. without one the type has macOS's plain page
 - signs each bundle ad hoc, so Apple Silicon runs it; `--no-sign` leaves them unsigned
 - writes `dist/<Name>-<version>-macos-aarch64.dmg` (hdiutil, compressed) holding the `.app` bundles and an `Applications` link, so people drag the app across
 

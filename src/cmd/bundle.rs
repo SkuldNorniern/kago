@@ -74,7 +74,21 @@ pub fn run(args: &Args, target: Target) -> Result<ExitCode, String> {
                 Some((source, _)) => Some(payload.locate(source)?),
                 None => None,
             };
-            let bundle = bundle::write_app(app, &exe, icon.as_deref(), &stage)?;
+            // an icon with no `.icns` beside it is Windows' alone.
+            let mut app = app.clone();
+            let mut documents: Vec<(PathBuf, String)> = Vec::new();
+            for ty in &mut app.types {
+                let Some((source, name)) = ty.icon.take() else {
+                    continue;
+                };
+                if let Some(path) = payload.locate(&source).ok().filter(|p| p.is_file()) {
+                    if !documents.iter().any(|(_, n)| *n == name) {
+                        documents.push((path, name.clone()));
+                    }
+                    ty.icon = Some((source, name));
+                }
+            }
+            let bundle = bundle::write_app(&app, &exe, icon.as_deref(), &documents, &stage)?;
             if sign {
                 bundle::sign_adhoc(&bundle)?;
             }
