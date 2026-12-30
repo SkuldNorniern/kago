@@ -9,7 +9,7 @@ use std::process::Command;
 use super::manifest::{Sparse, manifest};
 use super::{CERTIFICATE, FOLDER, LIBRARY, LOGO, PACKAGE};
 use crate::install::{InstallPlan, Operation};
-use crate::manifest::{Ownership, Sign};
+use crate::manifest::{Ownership, Sign, SignKey};
 use crate::package::Target;
 
 /// the key a package is signed with.
@@ -56,6 +56,14 @@ pub trait Toolchain {
     ///
     /// with the signing tool's message.
     fn sign(&self, file: &Path, signing: &Signing, description: &str) -> Result<(), String>;
+
+    /// the subject of the certificate a `sign` key signs with, `CN=...`;
+    /// `None` when it cannot be read here.
+    ///
+    /// # Errors
+    ///
+    /// when the certificate is not there, or its password is not given.
+    fn key_subject(&self, sign: &Sign, base: &Path) -> Result<Option<String>, String>;
 
     /// the self-signed publisher `subject` in `dir`: the one there, or a new one.
     ///
@@ -106,6 +114,14 @@ pub fn attach(
         .iter()
         .find(|c| c.operations.contains(&menu))
         .map(|c| c.id.clone());
+    if let Some(sign) = sign
+        && let Some(subject) = tools.key_subject(sign, base)?
+        && subject != publisher
+    {
+        return Err(format!(
+            "the signing certificate is {subject}, but the explorer menu's publisher is {publisher}; Windows only takes a package signed for its publisher, so set `publisher` to match the certificate"
+        ));
+    }
     let made = match sign {
         Some(_) => None,
         None => Some(tools.self_signed(&publisher, &base.join(".kago").join("explorer"))?),
@@ -316,6 +332,52 @@ impl Toolchain for Tools {
         }
     }
 
+    fn key_subject(&self, sign: &Sign, base: &Path) -> Result<Option<String>, String> {
+        let (script, env) = match &sign.key {
+            SignKey::Certificate {
+                thumbprint,
+                machine,
+            } => {
+                let store = if *machine {
+                    "LocalMachine"
+                } else {
+                    "CurrentUser"
+                };
+                let thumb = thumbprint.value()?.replace(' ', "");
+                (
+                    format!("(Get-Item -LiteralPath 'Cert:\\{store}\\My\\{thumb}').Subject"),
+                    Vec::new(),
+                )
+            }
+            SignKey::Pfx { file, password } => {
+                let mut env = Vec::new();
+                if let Some(name) = password {
+                    env.push((
+                        "KAGO_KEY_PASSWORD".to_owned(),
+                        std::env::var(name)
+                            .map_err(|_| format!("environment variable {name} is not set"))?,
+                    ));
+                }
+                let pw = if password.is_some() {
+                    "$env:KAGO_KEY_PASSWORD"
+                } else {
+                    "''"
+                };
+                (
+                    format!(
+                        "(New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList '{}', {pw}).Subject",
+                        base.join(file).display()
+                    ),
+                    env,
+                )
+            }
+            SignKey::Azure { .. } => return Ok(None),
+        };
+        let text = run_powershell(&script, &env)?;
+        let subject = text.lines().last().unwrap_or_default().trim().to_owned();
+        Ok(Some(subject))
+    }
+
     fn self_signed(&self, subject: &str, dir: &Path) -> Result<SelfSigned, String> {
         let key_file = dir.join("self-signed.txt");
         let pfx = dir.join("publisher.pfx");
@@ -340,23 +402,9 @@ impl Toolchain for Tools {
             pfx = pfx.display(),
             cer = cer.display(),
         );
-        let output = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
-            .arg(base64_utf16(&script))
-            .output()
-            .map_err(|e| format!("cannot run powershell to make a certificate: {e}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "cannot make the self-signed publisher {subject}: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
-        let thumbprint = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .last()
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
+        let text = run_powershell(&script, &[])
+            .map_err(|e| format!("cannot make the self-signed publisher {subject}: {e}"))?;
+        let thumbprint = text.lines().last().unwrap_or_default().trim().to_owned();
         let key = SelfSigned {
             subject: subject.to_owned(),
             pfx,
@@ -373,6 +421,22 @@ impl Toolchain for Tools {
         )
         .map_err(|e| format!("{}: {e}", key_file.display()))?;
         Ok(key)
+    }
+}
+
+/// runs `script` in PowerShell with `env` set for it, and returns its output.
+/// the script goes in as base64, so no quoting reaches the command line.
+fn run_powershell(script: &str, env: &[(String, String)]) -> Result<String, String> {
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
+        .arg(base64_utf16(script))
+        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .output()
+        .map_err(|e| format!("cannot run powershell: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
     }
 }
 
@@ -456,6 +520,8 @@ mod tests {
     struct Fake {
         packed: RefCell<Vec<String>>,
         signed_by: RefCell<Vec<String>>,
+        /// the subject the `sign` key's certificate has, when it can be read.
+        subject: Option<String>,
     }
 
     impl Toolchain for Fake {
@@ -479,6 +545,10 @@ mod tests {
             };
             self.signed_by.borrow_mut().push(who);
             Ok(())
+        }
+
+        fn key_subject(&self, _: &Sign, _: &Path) -> Result<Option<String>, String> {
+            Ok(self.subject.clone())
         }
 
         fn self_signed(&self, subject: &str, dir: &Path) -> Result<SelfSigned, String> {
@@ -578,6 +648,32 @@ mod tests {
                 r#"<Identity Name="dev.eira.aurea" Publisher="CN=Eira" Version="1.4.0.0""#
             )
         );
+    }
+
+    #[test]
+    fn a_sign_key_for_another_publisher_is_refused_before_packing() {
+        let dir = payload("subject");
+        let src = format!(
+            "{APP}sign\n  certificate 1A2B3C4D\nexplorer menu \"Open with Aurea\"\n  run {{app}}/bin/aurea.exe \"%1\"\n  on files\n"
+        );
+        let mut plan = plan_for(&dir, &src);
+        let fake = Fake {
+            subject: Some("CN=Someone Else".to_owned()),
+            ..Fake::default()
+        };
+        let err = attach(
+            &mut plan,
+            &dir,
+            &dir.join("work"),
+            Some(&plan_sign(&src)),
+            &fake,
+        )
+        .expect_err("refused");
+        assert!(
+            err.contains("CN=Someone Else") && err.contains("CN=Eira"),
+            "{err}"
+        );
+        assert!(fake.packed.borrow().is_empty(), "nothing packed");
     }
 
     #[test]
