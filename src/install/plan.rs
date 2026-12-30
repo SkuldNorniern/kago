@@ -10,11 +10,12 @@ use super::need::Need;
 use super::operation::{Digest, Operation, Program};
 use super::{Resolved, Scope};
 use crate::diagnostic::{self, Diagnostic, Diagnostics};
+use crate::explorer_menu;
 use crate::manifest::{
-    Check, Detect, Downgrade, Edit, Field, File, InputPage, Manifest, Place, ResourceScope,
-    ScopeChoice, SemanticPath, SetupLook, Value,
+    Check, Detect, Downgrade, Edit, ExplorerMenu, Field, File, InputPage, Manifest, Place,
+    ResourceScope, ScopeChoice, SemanticPath, SetupLook, Value,
 };
-use crate::package::{PackageId, Target, Version};
+use crate::package::{Os, PackageId, Target, Version};
 
 /// where a file source like `build:app.exe` or `themes` is on disk.
 pub trait Sources {
@@ -158,6 +159,7 @@ impl InstallPlan {
     /// turns a resolution into concrete steps. reads the payload under
     /// the payload through `sources` to expand directories and hash files.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn build<S: Sources + ?Sized>(
         manifest: &Manifest,
         resolved: &Resolved,
@@ -214,6 +216,7 @@ impl InstallPlan {
         steps.resources(resolved, scope, icon.as_ref(), manifest, &mut diagnostics);
         steps.firewall(manifest, resolved, scope, scope_open, &mut diagnostics);
         steps.drivers(resolved, scope, scope_open, &mut diagnostics);
+        steps.explorer_menu(manifest, resolved, target, &mut diagnostics);
         steps.changes(resolved, scope, scope_open, &mut diagnostics);
         let entrypoint = manifest.application.entrypoint.as_ref().and_then(|id| {
             resolved
@@ -484,6 +487,9 @@ impl InstallPlan {
                     ..
                 } => out.push(format!("Windows service {id}")),
                 Operation::InstallDriver { inf, .. } => out.push(format!("driver {inf}")),
+                Operation::TrustPublisher { .. } => {
+                    out.push("trust the explorer menu's self-signed publisher".to_owned());
+                }
                 _ => {}
             }
         }
@@ -785,6 +791,122 @@ impl Steps {
             };
             self.push(op, driver.component.clone());
         }
+    }
+
+    /// the top-level Explorer entry of Windows 11 when the Kagofile asks
+    /// for one: trust for a self-signed publisher, then the entry. the
+    /// handler, package and logo are placed by the build, before it.
+    #[allow(clippy::too_many_lines)]
+    fn explorer_menu(
+        &mut self,
+        manifest: &Manifest,
+        resolved: &Resolved,
+        target: Target,
+        diagnostics: &mut Diagnostics,
+    ) {
+        let entries: Vec<&ExplorerMenu> = resolved
+            .explorer_menus
+            .iter()
+            .filter(|e| resolved.components.contains(e.component.as_deref()))
+            .collect();
+        let Some(entry) = entries.first() else {
+            return;
+        };
+        if target.os() != Os::Windows {
+            diagnostics.push(
+                Diagnostic::warning(
+                    diagnostic::TARGET_CAPABILITY,
+                    "an explorer menu is for Windows 11; this setup leaves it out",
+                )
+                .at(entry.at.clone()),
+            );
+            return;
+        }
+        if let Some(second) = entries.get(1) {
+            diagnostics.push(
+                Diagnostic::error(
+                    diagnostic::MANIFEST_DUPLICATE,
+                    "a package has one explorer menu for now",
+                )
+                .at(second.at.clone())
+                .help("put the entries in two packages, or use one `on` line with all the places"),
+            );
+            return;
+        }
+        let publisher =
+            explorer_menu::check_publisher(manifest.package.publisher.as_deref().unwrap_or(""));
+        let name = explorer_menu::package_name(manifest.package.id.as_str());
+        let version = &manifest.package.version;
+        let fits = [version.major, version.minor, version.patch]
+            .iter()
+            .all(|n| *n <= 65535);
+        let (publisher, name) = match (publisher, name) {
+            (Ok(p), Ok(n)) => (p, n),
+            (Err(e), _) | (_, Err(e)) => {
+                diagnostics
+                    .push(Diagnostic::error(diagnostic::MANIFEST_VALUE, e).at(entry.at.clone()));
+                return;
+            }
+        };
+        if !fits {
+            diagnostics.push(
+                Diagnostic::error(
+                    diagnostic::MANIFEST_VALUE,
+                    format!("explorer menu: version {version} has a part past 65535"),
+                )
+                .at(entry.at.clone()),
+            );
+            return;
+        }
+        let placed = |path: &SemanticPath| {
+            self.operations
+                .iter()
+                .any(|op| matches!(op, Operation::InstallFile { target, .. } if target == path))
+        };
+        for (what, path) in std::iter::once(("program", Some(&entry.program)))
+            .chain(std::iter::once(("icon", entry.icon.as_ref())))
+            .filter_map(|(what, path)| path.map(|p| (what, p)))
+        {
+            if path.root != crate::manifest::Root::App || !placed(path) {
+                diagnostics.push(
+                    Diagnostic::error(
+                        diagnostic::MANIFEST_REFERENCE,
+                        format!("explorer menu {what}: `{path}` is not a file the install puts under {{app}}"),
+                    )
+                    .at(entry.at.clone())
+                    .help("the program and icon are files of the package, like `{app}/ligase.exe`"),
+                );
+                return;
+            }
+        }
+        let Ok(folder) = format!("{{app}}/{}", explorer_menu::FOLDER).parse::<SemanticPath>()
+        else {
+            return;
+        };
+        let owner = entry.component.clone();
+        if manifest.sign.is_none() {
+            self.push(
+                Operation::TrustPublisher {
+                    certificate: folder.join(explorer_menu::CERTIFICATE),
+                    thumbprint: String::new(),
+                },
+                owner.clone(),
+            );
+        }
+        self.push(
+            Operation::ExplorerMenu {
+                name,
+                publisher,
+                clsid: explorer_menu::clsid(manifest.package.id.as_str(), &entry.title),
+                title: entry.title.clone(),
+                program: entry.program.clone(),
+                icon: entry.icon.clone(),
+                arguments: entry.arguments.clone(),
+                on: entry.on.clone(),
+                folder,
+            },
+            owner,
+        );
     }
 
     /// a change per `json`, `registry` and `env` line that applies.
@@ -1266,6 +1388,7 @@ fn inherit_owners(operations: &[Operation], owners: &mut [Option<String>]) {
                 Operation::CreateShortcut { target: path, .. }
                 | Operation::InstallService { command: path, .. }
                 | Operation::AllowThroughFirewall { program: path, .. }
+                | Operation::ExplorerMenu { program: path, .. }
                 | Operation::InstallDriver { inf: path, .. } => path,
                 Operation::Run { command, .. } => match &command.program {
                     Program::Installed { path } => path,
@@ -1505,6 +1628,121 @@ mod tests {
         // same input, same plan.
         assert_eq!(plan(&dir).0.unwrap(), p);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn explorer_menus_trust_a_self_signed_publisher_before_their_package() {
+        let dir = payload_dir("explorer");
+        let src = format!(
+            "{AUREA}explorer menu \"Open with Aurea\"\n  run {{app}}\\bin\\aurea.exe \"%1\"\n  on folders background\n"
+        );
+        let m = Manifest::parse("Kagofile", &src).0.unwrap();
+        let target: Target = "windows-x86_64".parse().unwrap();
+        let r = resolve(&m, &Context::target(target), Selection::defaults(&m))
+            .0
+            .unwrap();
+        let (p, d) = InstallPlan::build(&m, &r, target, Scope::User, dir.as_path());
+        assert!(!d.has_errors(), "{d:?}");
+        let p = p.unwrap();
+        let trust = p
+            .operations
+            .iter()
+            .position(|op| matches!(op, Operation::TrustPublisher { .. }))
+            .expect("a self-signed publisher is trusted");
+        let menu = p
+            .operations
+            .iter()
+            .position(|op| matches!(op, Operation::ExplorerMenu { .. }))
+            .expect("the entry");
+        assert!(trust < menu, "trust comes first");
+        let Operation::ExplorerMenu {
+            name,
+            publisher,
+            clsid,
+            program,
+            on,
+            folder,
+            ..
+        } = &p.operations[menu]
+        else {
+            unreachable!()
+        };
+        assert_eq!(name, "dev.eira.aurea");
+        assert_eq!(publisher, "CN=Eira");
+        assert_eq!(clsid.len(), 38, "{clsid}");
+        assert_eq!(program.to_string(), "{app}/bin/aurea.exe");
+        assert_eq!(
+            on,
+            &[
+                crate::manifest::MenuItem::Folders,
+                crate::manifest::MenuItem::Background
+            ]
+        );
+        assert_eq!(folder.to_string(), "{app}/explorer-menu");
+        assert_eq!(
+            p.operations[menu].to_string(),
+            "explorer  Open with Aurea -> {app}/bin/aurea.exe (folders, background)"
+        );
+        assert!(
+            p.admin_reasons()
+                .iter()
+                .any(|r| r.starts_with("trust the explorer menu")),
+            "{:?}",
+            p.admin_reasons()
+        );
+    }
+
+    #[test]
+    fn explorer_menus_skip_other_systems_and_need_a_publisher() {
+        let dir = payload_dir("explorer-linux");
+        fs::create_dir_all(dir.join("dist/linux-x86_64")).unwrap();
+        fs::write(dir.join("dist/linux-x86_64/aurea"), b"ELF fake").unwrap();
+        let src = format!(
+            "{AUREA}explorer menu \"Open with Aurea\"\n  run {{app}}/bin/aurea.exe\n  on files\n"
+        );
+        let m = Manifest::parse("Kagofile", &src).0.unwrap();
+        let target: Target = "linux-x86_64".parse().unwrap();
+        let r = resolve(&m, &Context::target(target), Selection::defaults(&m))
+            .0
+            .unwrap();
+        let (_, d) = InstallPlan::build(&m, &r, target, Scope::User, dir.as_path());
+        assert!(d.iter().any(|d| d.message.contains("Windows 11")), "{d:?}");
+        assert!(!d.has_errors(), "{d:?}");
+
+        let no_publisher = src.replace("  publisher Eira\n", "");
+        let m = Manifest::parse("Kagofile", &no_publisher).0.unwrap();
+        let target: Target = "windows-x86_64".parse().unwrap();
+        let r = resolve(&m, &Context::target(target), Selection::defaults(&m))
+            .0
+            .unwrap();
+        let (p, d) = InstallPlan::build(&m, &r, target, Scope::User, dir.as_path());
+        assert!(p.is_none() && d.has_errors(), "{d:?}");
+    }
+
+    #[test]
+    fn a_signed_publisher_needs_no_trust_step() {
+        let dir = payload_dir("explorer-signed");
+        let src = format!(
+            "{AUREA}sign\n  certificate 1A2B3C4D5E6F\nexplorer menu \"Open with Aurea\"\n  run {{app}}/bin/aurea.exe \"%1\"\n  on files\n"
+        );
+        let m = Manifest::parse("Kagofile", &src).0.unwrap();
+        let target: Target = "windows-x86_64".parse().unwrap();
+        let r = resolve(&m, &Context::target(target), Selection::defaults(&m))
+            .0
+            .unwrap();
+        let (p, d) = InstallPlan::build(&m, &r, target, Scope::User, dir.as_path());
+        assert!(!d.has_errors(), "{d:?}");
+        let p = p.unwrap();
+        assert!(
+            !p.operations
+                .iter()
+                .any(|op| matches!(op, Operation::TrustPublisher { .. }))
+        );
+        assert!(
+            p.operations
+                .iter()
+                .any(|op| matches!(op, Operation::ExplorerMenu { .. }))
+        );
     }
 
     #[test]

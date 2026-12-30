@@ -71,6 +71,14 @@ pub enum Undo {
     RemoveDevice {
         instance: String,
     },
+    /// removes the sparse package the install registered for the explorer menu.
+    RemoveExplorerPackage {
+        name: String,
+    },
+    /// takes a publisher the install trusted for the explorer menu out again.
+    UntrustPublisher {
+        thumbprint: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

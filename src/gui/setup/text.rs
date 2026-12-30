@@ -103,6 +103,8 @@ pub enum Line {
     Prerequisite,
     Firewall,
     Driver,
+    Explorer,
+    Trust,
     /// Next without the arrow, for the modern look.
     Continue,
     RemoveData,
@@ -574,6 +576,16 @@ const fn table(line: Line) -> [&'static str; 3] {
             "Install driver: {item}",
             "드라이버 설치: {item}",
             "ドライバーをインストール: {item}",
+        ],
+        Line::Explorer => [
+            "Explorer menu: {item}",
+            "탐색기 메뉴: {item}",
+            "エクスプローラーのメニュー: {item}",
+        ],
+        Line::Trust => [
+            "Trust publisher: {item}",
+            "게시자 신뢰: {item}",
+            "発行元を信頼: {item}",
         ],
         Line::RemoveData => [
             "Also remove my settings and data",

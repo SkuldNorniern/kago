@@ -95,6 +95,17 @@ pub enum Resource {
         instance: String,
         hardware_id: String,
     },
+    /// the sparse package of the explorer menu, registered for this user.
+    /// `full_name` is what Windows calls the registration.
+    ExplorerPackage {
+        name: String,
+        full_name: String,
+    },
+    /// a publisher the install trusted on this machine for the explorer
+    /// menu, by SHA-1 thumbprint. only one the install added is listed.
+    TrustedPublisher {
+        thumbprint: String,
+    },
     /// the package's own program to run first at uninstall.
     UninstallHook {
         command: String,

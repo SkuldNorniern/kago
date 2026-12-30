@@ -225,6 +225,68 @@ pub trait Platform {
         Err("devices are Windows-only".to_owned())
     }
 
+    /// whether this machine trusts the publisher certificate with SHA-1
+    /// `thumbprint`, so Windows takes sparse packages it signed.
+    ///
+    /// # Errors
+    ///
+    /// when the trusted publishers cannot be read here.
+    fn publisher_trusted(&self, thumbprint: &str) -> Result<bool, String> {
+        let _ = thumbprint;
+        Err("the explorer menu is Windows-only".to_owned())
+    }
+
+    /// trusts the DER certificate at `certificate`, whose SHA-1 is
+    /// `thumbprint`, on this machine. `true` when it added it; a publisher
+    /// the machine already trusts is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// without administrator rights, or when the file is another certificate.
+    fn trust_publisher(&self, certificate: &Path, thumbprint: &str) -> Result<bool, String> {
+        let _ = (certificate, thumbprint);
+        Err("the explorer menu is Windows-only".to_owned())
+    }
+
+    /// takes the publisher with SHA-1 `thumbprint` out of the trusted ones.
+    /// gone already is fine.
+    ///
+    /// # Errors
+    ///
+    /// without administrator rights.
+    fn untrust_publisher(&self, thumbprint: &str) -> Result<(), String> {
+        let _ = thumbprint;
+        Err("the explorer menu is Windows-only".to_owned())
+    }
+
+    /// registers the sparse package `package` for this user, with
+    /// `external` as its external location; an older one called `name` is
+    /// replaced. returns the package's full name.
+    ///
+    /// # Errors
+    ///
+    /// when Windows refuses the package.
+    fn register_explorer_package(
+        &self,
+        name: &str,
+        package: &Path,
+        external: &Path,
+    ) -> Result<String, String> {
+        let _ = (name, package, external);
+        Err("the explorer menu is Windows-only".to_owned())
+    }
+
+    /// removes the sparse packages called `name` for this user. gone
+    /// already is fine.
+    ///
+    /// # Errors
+    ///
+    /// when Windows refuses to remove one.
+    fn remove_explorer_package(&self, name: &str) -> Result<(), String> {
+        let _ = name;
+        Err("the explorer menu is Windows-only".to_owned())
+    }
+
     /// stops the service `name` if it runs; keeps its setup.
     ///
     /// # Errors

@@ -269,6 +269,8 @@ pub enum Step {
     Prerequisite(String),
     Firewall(String),
     Driver(String),
+    Explorer(String),
+    Trust(String),
 }
 
 impl Step {
@@ -288,6 +290,8 @@ impl Step {
             Self::Prerequisite(s) => Self::Prerequisite(change(&s)),
             Self::Firewall(s) => Self::Firewall(change(&s)),
             Self::Driver(s) => Self::Driver(change(&s)),
+            Self::Explorer(s) => Self::Explorer(change(&s)),
+            Self::Trust(s) => Self::Trust(change(&s)),
         }
     }
 
@@ -305,6 +309,8 @@ impl Step {
             Self::Prerequisite(s) => (Line::Prerequisite, s),
             Self::Firewall(s) => (Line::Firewall, s),
             Self::Driver(s) => (Line::Driver, s),
+            Self::Explorer(s) => (Line::Explorer, s),
+            Self::Trust(s) => (Line::Trust, s),
         };
         lang.fill(line, &[("item", item)])
     }

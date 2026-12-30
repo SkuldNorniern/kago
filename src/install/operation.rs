@@ -2,7 +2,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use super::Scope;
-use crate::manifest::{Edit, Ownership, Place, RunAt, SemanticPath, ShortcutLocation, Value};
+use crate::manifest::{
+    Edit, MenuItem, Ownership, Place, RunAt, SemanticPath, ShortcutLocation, Value,
+};
 
 /// one step of an install. platforms carry these out; nothing here
 /// touches the machine.
@@ -98,6 +100,37 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         devices: Vec<String>,
     },
+    /// makes the top-level Explorer entry of Windows 11 for the package:
+    /// writes the handler's settings file into `folder` and registers the
+    /// sparse package there, with `{app}` as its external location. the
+    /// handler, the package and the logo are placed before it. skipped
+    /// with a note on Windows builds before 11.
+    ExplorerMenu {
+        /// the sparse package's name, from the package id.
+        name: String,
+        /// `CN=<publisher>`, the certificate's subject.
+        publisher: String,
+        /// the handler class, braced.
+        clsid: String,
+        title: String,
+        /// the program the entry starts, an installed file under `{app}`.
+        program: SemanticPath,
+        /// an installed `.ico` for the entry; the program's own when none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<SemanticPath>,
+        arguments: Vec<String>,
+        on: Vec<MenuItem>,
+        /// where the handler, package and settings file live, `{app}/explorer-menu`.
+        folder: SemanticPath,
+    },
+    /// trusts the self-signed certificate at `certificate` on this machine,
+    /// since Windows takes a sparse package only from a trusted publisher.
+    /// `thumbprint` is its SHA-1. needs administrator rights; an install
+    /// for one person asks for them for this step only.
+    TrustPublisher {
+        certificate: SemanticPath,
+        thumbprint: String,
+    },
 }
 
 impl Operation {
@@ -114,6 +147,8 @@ impl Operation {
             Self::InstallService { .. } => "install-service",
             Self::AllowThroughFirewall { .. } => "allow-through-firewall",
             Self::InstallDriver { .. } => "install-driver",
+            Self::ExplorerMenu { .. } => "explorer-menu",
+            Self::TrustPublisher { .. } => "trust-publisher",
             Self::Change { .. } => "change",
         }
     }
@@ -169,6 +204,13 @@ impl fmt::Display for Operation {
                 }
                 Ok(())
             }
+            Self::ExplorerMenu {
+                title, program, on, ..
+            } => {
+                let items: Vec<&str> = on.iter().map(|m| m.as_str()).collect();
+                write!(f, "explorer  {title} -> {program} ({})", items.join(", "))
+            }
+            Self::TrustPublisher { certificate, .. } => write!(f, "trust     {certificate}"),
         }
     }
 }

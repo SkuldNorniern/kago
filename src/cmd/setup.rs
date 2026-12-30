@@ -608,6 +608,8 @@ fn window_step(stage: &Stage<'_>) -> kago::gui::setup::Step {
             Operation::InstallService { id, .. } => Step::Service(id.clone()),
             Operation::AllowThroughFirewall { name, .. } => Step::Firewall(name.clone()),
             Operation::InstallDriver { inf, .. } => Step::Driver(inf.to_string()),
+            Operation::ExplorerMenu { title, .. } => Step::Explorer(title.clone()),
+            Operation::TrustPublisher { certificate, .. } => Step::Trust(certificate.to_string()),
         },
     }
 }

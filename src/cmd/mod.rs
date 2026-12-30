@@ -16,6 +16,7 @@ use std::process::ExitCode;
 use args::Args;
 use kago::diagnostic::Diagnostics;
 use kago::manifest::{self, Manifest};
+use kago::platform;
 
 const USAGE: &str = "\
 usage: kago <command>
@@ -86,6 +87,8 @@ pub fn run() -> ExitCode {
         "update" => {
             Args::parse_with(rest, &[], &["--check", "--silent"]).and_then(|a| update::run(&a))
         }
+        "explorer-trust" => explorer_trust(rest),
+        "explorer-untrust" => explorer_untrust(rest),
         "version" | "--version" | "-V" => {
             println!("kago {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
@@ -103,6 +106,41 @@ pub fn run() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// the elevated step of an explorer menu install: `explorer-trust <file>
+/// <sha-1>` trusts the publisher certificate `publisher.cer` of the install,
+/// and only that, when it is the certificate with that thumbprint. an
+/// install for one person starts this after its UAC prompt.
+fn explorer_trust(rest: &[String]) -> Result<ExitCode, String> {
+    let [file, thumbprint] = rest else {
+        return Err("usage: kago explorer-trust <publisher.cer> <sha-1>".to_owned());
+    };
+    if !platform::is_elevated() {
+        return Err("trusting a publisher needs administrator rights".to_owned());
+    }
+    if Path::new(file).file_name().and_then(|n| n.to_str())
+        != Some(kago::explorer_menu::CERTIFICATE)
+    {
+        return Err(format!(
+            "`{file}` is not an explorer menu certificate, {}",
+            kago::explorer_menu::CERTIFICATE
+        ));
+    }
+    platform::host()?.trust_publisher(Path::new(file), thumbprint)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// the elevated step of an explorer menu uninstall: `explorer-untrust <sha-1>`.
+fn explorer_untrust(rest: &[String]) -> Result<ExitCode, String> {
+    let [thumbprint] = rest else {
+        return Err("usage: kago explorer-untrust <sha-1>".to_owned());
+    };
+    if !platform::is_elevated() {
+        return Err("removing a trusted publisher needs administrator rights".to_owned());
+    }
+    platform::host()?.untrust_publisher(thumbprint)?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `Kagofile` path from an optional file-or-directory argument.

@@ -5,6 +5,7 @@ mod admin_only;
 mod driver;
 pub mod elevation;
 mod environment;
+mod explorer;
 pub mod firewall;
 pub mod folder;
 pub mod instance;
@@ -275,6 +276,67 @@ impl Platform for Windows {
 
     fn remove_device(&self, instance: &str) -> Result<(), String> {
         driver::remove_device(instance)
+    }
+
+    fn publisher_trusted(&self, thumbprint: &str) -> Result<bool, String> {
+        explorer::trusted(thumbprint)
+    }
+
+    fn trust_publisher(&self, certificate: &Path, thumbprint: &str) -> Result<bool, String> {
+        if explorer::trusted(thumbprint)? {
+            return Ok(false);
+        }
+        if elevation::is_elevated() {
+            explorer::trust(certificate, thumbprint)?;
+        } else {
+            // the one step that needs administrator rights: this kago again,
+            // with the typed `explorer-trust` command, after the UAC prompt.
+            let exe = std::env::current_exe().map_err(|e| format!("cannot find kago: {e}"))?;
+            let args = [
+                "explorer-trust".to_owned(),
+                certificate.display().to_string(),
+                thumbprint.to_owned(),
+            ];
+            let code = elevation::run_elevated(&exe, &args, true).map_err(|e| e.to_string())?;
+            if code != 0 {
+                return Err(format!(
+                    "the publisher of the explorer menu was not trusted (exit code {code})"
+                ));
+            }
+        }
+        if !explorer::trusted(thumbprint)? {
+            return Err("the publisher of the explorer menu is still not trusted".to_owned());
+        }
+        Ok(true)
+    }
+
+    fn untrust_publisher(&self, thumbprint: &str) -> Result<(), String> {
+        if elevation::is_elevated() {
+            return explorer::untrust(thumbprint);
+        }
+        let exe = std::env::current_exe().map_err(|e| format!("cannot find kago: {e}"))?;
+        let args = ["explorer-untrust".to_owned(), thumbprint.to_owned()];
+        let code = elevation::run_elevated(&exe, &args, true).map_err(|e| e.to_string())?;
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!(
+                "cannot remove the trusted publisher (exit code {code})"
+            ))
+        }
+    }
+
+    fn register_explorer_package(
+        &self,
+        name: &str,
+        package: &Path,
+        external: &Path,
+    ) -> Result<String, String> {
+        explorer::register(name, package, external)
+    }
+
+    fn remove_explorer_package(&self, name: &str) -> Result<(), String> {
+        explorer::remove(name)
     }
 
     fn secure_state(&self, dir: &Path) -> Result<(), String> {

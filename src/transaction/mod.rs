@@ -440,10 +440,11 @@ fn remove_resources(receipt: &Receipt, resources: &[Resource], platform: &dyn Pl
         | Resource::LoginItem { .. }
         | Resource::FirewallRule { .. }
         | Resource::Service { .. }
-        | Resource::Changed { .. } => 3,
+        | Resource::Changed { .. }
+        | Resource::ExplorerPackage { .. } => 3,
         // devices go before the driver on them, while its files are there.
         Resource::Device { .. } | Resource::SettingsFile { .. } => 4,
-        Resource::Driver { .. } => 5,
+        Resource::Driver { .. } | Resource::TrustedPublisher { .. } => 5,
         Resource::File { .. } if is_uninstaller(r) => 7,
         Resource::File { .. } => 6,
         Resource::Directory { path } => 8 + usize::MAX / 2 - path.segments().count(),
@@ -482,6 +483,8 @@ fn remove_resources(receipt: &Receipt, resources: &[Resource], platform: &dyn Pl
             Resource::Service { name } => platform.set_service(name, None),
             Resource::Device { instance, .. } => platform.remove_device(instance),
             Resource::Driver { published } => platform.remove_driver(published),
+            Resource::ExplorerPackage { name, .. } => platform.remove_explorer_package(name),
+            Resource::TrustedPublisher { thumbprint } => platform.untrust_publisher(thumbprint),
             Resource::Changed {
                 slot,
                 edit,

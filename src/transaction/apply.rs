@@ -214,6 +214,11 @@ fn same_place(old: &Resource, previous: &Receipt, new: &Receipt) -> bool {
         | (Resource::FirewallRule { name: a, .. }, Resource::FirewallRule { name: b, .. })
         | (Resource::Service { name: a }, Resource::Service { name: b })
         | (Resource::Driver { published: a }, Resource::Driver { published: b })
+        | (Resource::ExplorerPackage { name: a, .. }, Resource::ExplorerPackage { name: b, .. })
+        | (
+            Resource::TrustedPublisher { thumbprint: a },
+            Resource::TrustedPublisher { thumbprint: b },
+        )
         | (Resource::Device { instance: a, .. }, Resource::Device { instance: b, .. })
         | (Resource::LoginItem { name: a }, Resource::LoginItem { name: b }) => a == b,
         (Resource::Shortcut { path: a }, Resource::Shortcut { path: b })
@@ -245,6 +250,16 @@ fn same_place(old: &Resource, previous: &Receipt, new: &Receipt) -> bool {
         ) => a == b && x == y,
         _ => false,
     })
+}
+
+/// the parts of an explorer menu operation the writes need.
+struct Menu<'a> {
+    clsid: &'a str,
+    title: &'a str,
+    program: &'a SemanticPath,
+    icon: Option<&'a SemanticPath>,
+    arguments: &'a [String],
+    folder: &'a SemanticPath,
 }
 
 struct Run<'a> {
@@ -445,6 +460,30 @@ impl Run<'_> {
             } => self.windows_service(op),
             Operation::AllowThroughFirewall { .. } => self.firewall(op),
             Operation::InstallDriver { inf, devices } => self.driver(inf, devices),
+            Operation::TrustPublisher {
+                certificate,
+                thumbprint,
+            } => self.trust_publisher(certificate, thumbprint),
+            Operation::ExplorerMenu {
+                name,
+                clsid,
+                title,
+                program,
+                icon,
+                arguments,
+                folder,
+                ..
+            } => self.explorer_menu(
+                name,
+                &Menu {
+                    clsid,
+                    title,
+                    program,
+                    icon: icon.as_ref(),
+                    arguments,
+                    folder,
+                },
+            ),
             Operation::Change { place, edit, value } => self.change(place, *edit, value),
         }
     }
@@ -762,6 +801,101 @@ impl Run<'_> {
                 hardware_id: id.clone(),
             });
         }
+        Ok(())
+    }
+
+    /// whether this machine runs Windows 11, the first with the top-level
+    /// explorer menu. earlier ones get a note and nothing else.
+    fn windows_11(&self) -> bool {
+        self.platform
+            .os_version()
+            .is_some_and(|v| at_least(&v, crate::explorer_menu::MIN_OS))
+    }
+
+    /// trusts the self-signed publisher of the explorer menu, when the
+    /// machine does not trust it yet. only a trust added here is taken back.
+    fn trust_publisher(
+        &mut self,
+        certificate: &SemanticPath,
+        thumbprint: &str,
+    ) -> Result<(), Error> {
+        if !self.windows_11() {
+            return Ok(());
+        }
+        let file = self.resolve(certificate)?;
+        let added = self
+            .platform
+            .trust_publisher(&file, thumbprint)
+            .map_err(Error::Other)?;
+        if added {
+            self.step(Undo::UntrustPublisher {
+                thumbprint: thumbprint.to_owned(),
+            })?;
+        }
+        let ours = added
+            || self.had(
+                |r| matches!(r, Resource::TrustedPublisher { thumbprint: t } if t == thumbprint),
+            );
+        if ours {
+            self.resources.push(Resource::TrustedPublisher {
+                thumbprint: thumbprint.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// the explorer menu's settings file, then its sparse package, registered
+    /// with the install folder as its external location. skipped with a note
+    /// before Windows 11.
+    fn explorer_menu(&mut self, name: &str, menu: &Menu) -> Result<(), Error> {
+        if !self.windows_11() {
+            eprintln!(
+                "note: the explorer menu entry \"{}\" needs Windows 11; it is left out",
+                menu.title
+            );
+            return Ok(());
+        }
+        let folder = self.resolve(menu.folder)?;
+        let program = self.resolve(menu.program)?;
+        let icon = match menu.icon {
+            Some(icon) => self.resolve(icon)?.display().to_string(),
+            None => format!("{},0", program.display()),
+        };
+        let text = crate::explorer_menu::settings(
+            menu.clsid,
+            menu.title,
+            &program.display().to_string(),
+            &icon,
+            menu.arguments,
+        );
+        let settings = folder.join(crate::explorer_menu::SETTINGS);
+        self.place(&settings, |path| {
+            fs::write(path, text.as_bytes()).map_err(|e| Error::io(path, &e))
+        })?;
+        let (size, sha256) = hash(&settings).map_err(|e| Error::io(&settings, &e))?;
+        let relative = menu.folder.join(crate::explorer_menu::SETTINGS);
+        self.resources.push(Resource::File {
+            path: relative,
+            size,
+            sha256,
+            ownership: Ownership::Owned,
+            replaced: None,
+        });
+        let external = self
+            .roots
+            .resolve(&SemanticPath::from(Root::App))
+            .map_err(Error::Other)?;
+        self.step(Undo::RemoveExplorerPackage {
+            name: name.to_owned(),
+        })?;
+        let full_name = self
+            .platform
+            .register_explorer_package(name, &folder.join(crate::explorer_menu::PACKAGE), &external)
+            .map_err(Error::Other)?;
+        self.resources.push(Resource::ExplorerPackage {
+            name: name.to_owned(),
+            full_name,
+        });
         Ok(())
     }
 

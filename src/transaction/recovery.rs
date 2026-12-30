@@ -80,6 +80,8 @@ fn take_back(undo: &Undo, platform: &dyn Platform) -> Result<(), String> {
         } => platform.set_firewall_rule(name, group, previous.as_ref()),
         Undo::RemoveDriver { published } => platform.remove_driver(published),
         Undo::RemoveDevice { instance } => platform.remove_device(instance),
+        Undo::RemoveExplorerPackage { name } => platform.remove_explorer_package(name),
+        Undo::UntrustPublisher { thumbprint } => platform.untrust_publisher(thumbprint),
         Undo::RestoreLoginItem { name, previous } => {
             platform.set_login_item(name, previous.as_deref())
         }

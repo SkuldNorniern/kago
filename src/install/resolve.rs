@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diagnostic::{self, Diagnostic, Diagnostics, Location};
 use crate::manifest::{
-    Change, Command, Context, Driver, Expect, File, FirewallRule, Manifest, PathKind, PathSource,
-    Requirement, ResourceScope, Run, Selector, SemanticPath, Service, Shortcut,
+    Change, Command, Context, Driver, Expect, ExplorerMenu, File, FirewallRule, Manifest, PathKind,
+    PathSource, Requirement, ResourceScope, Run, Selector, SemanticPath, Service, Shortcut,
 };
 use crate::package::Os;
 
@@ -77,6 +77,8 @@ pub struct Resolved {
     pub firewall: Vec<FirewallRule>,
     /// driver packages for this target, `when` applied.
     pub drivers: Vec<Driver>,
+    /// explorer menu entries for this target, `when` applied.
+    pub explorer_menus: Vec<ExplorerMenu>,
     pub components: Selection,
 }
 
@@ -167,6 +169,12 @@ pub fn resolve(
         .filter(|d| r.active(d.component.as_deref(), &d.when))
         .cloned()
         .collect();
+    let explorer_menus = manifest
+        .explorer_menus
+        .iter()
+        .filter(|e| r.active(e.component.as_deref(), &e.when))
+        .cloned()
+        .collect();
     if let Some(entry) = &manifest.application.entrypoint {
         r.lookup("`application.entrypoint`", entry, None);
     }
@@ -182,6 +190,7 @@ pub fn resolve(
         changes,
         firewall,
         drivers,
+        explorer_menus,
         components,
     };
     ((!diagnostics.has_errors()).then_some(resolved), diagnostics)

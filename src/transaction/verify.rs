@@ -69,7 +69,9 @@ pub fn verify(receipt: &Receipt) -> Verified {
             | Resource::Service { .. }
             | Resource::Changed { .. }
             | Resource::SettingsFile { .. }
-            | Resource::Registration { .. } => out.unchecked += 1,
+            | Resource::Registration { .. }
+            | Resource::ExplorerPackage { .. }
+            | Resource::TrustedPublisher { .. } => out.unchecked += 1,
         }
     }
     out
