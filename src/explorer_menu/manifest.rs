@@ -112,7 +112,7 @@ pub fn manifest(sparse: &Sparse) -> String {
             out,
             r#"              <desktop5:Verb Id="{}" Clsid="{}" />"#,
             escape(sparse.verb),
-            escape(sparse.clsid)
+            escape(bare_clsid(sparse.clsid))
         );
         let _ = writeln!(out, "            </desktop5:ItemType>");
     }
@@ -131,7 +131,7 @@ pub fn manifest(sparse: &Sparse) -> String {
     let _ = writeln!(
         out,
         r#"              <com:Class Id="{}" Path="{}" ThreadingModel="STA" />"#,
-        escape(sparse.clsid),
+        escape(bare_clsid(sparse.clsid)),
         escape(sparse.library)
     );
     let _ = writeln!(out, "            </com:SurrogateServer>");
@@ -155,6 +155,12 @@ const fn item_type(item: MenuItem) -> &'static str {
 }
 
 /// text for an XML attribute or element.
+/// the manifest schema takes a class id bare, without braces: `{x}` fails
+/// makeappx with C00CE169.
+fn bare_clsid(clsid: &str) -> &str {
+    clsid.trim_matches(['{', '}'])
+}
+
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -235,17 +241,17 @@ mod tests {
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="Directory">
-              <desktop5:Verb Id="Kago6a1f6b13" Clsid="{6a1f6b13-3b82-58a1-9e06-7bb0a6d0bffd}" />
+              <desktop5:Verb Id="Kago6a1f6b13" Clsid="6a1f6b13-3b82-58a1-9e06-7bb0a6d0bffd" />
             </desktop5:ItemType>
             <desktop5:ItemType Type="Directory\Background">
-              <desktop5:Verb Id="Kago6a1f6b13" Clsid="{6a1f6b13-3b82-58a1-9e06-7bb0a6d0bffd}" />
+              <desktop5:Verb Id="Kago6a1f6b13" Clsid="6a1f6b13-3b82-58a1-9e06-7bb0a6d0bffd" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:SurrogateServer DisplayName="Ligase &amp; friends">
-              <com:Class Id="{6a1f6b13-3b82-58a1-9e06-7bb0a6d0bffd}" Path="explorer-menu\kago_explorer.dll" ThreadingModel="STA" />
+              <com:Class Id="6a1f6b13-3b82-58a1-9e06-7bb0a6d0bffd" Path="explorer-menu\kago_explorer.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
         </com:Extension>
