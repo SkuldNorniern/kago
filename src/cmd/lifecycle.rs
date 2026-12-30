@@ -1,8 +1,10 @@
 //! commands that change the machine: install and uninstall, plus
 //! status which only reads.
 
+use std::fs;
 use std::process::ExitCode;
 
+use kago::explorer_menu::pack::Tools;
 use kago::install::{Scope, check_folder};
 use kago::manifest::FolderChoice;
 use kago::package::{PackageId, Target};
@@ -92,6 +94,14 @@ pub fn install(args: &Args) -> Result<ExitCode, String> {
         }
     };
     let runtime = std::env::current_exe().map_err(|e| format!("cannot find kago itself: {e}"))?;
+    // the explorer menu's files are made here, for an install from the Kagofile.
+    let work = std::env::temp_dir().join(format!("kago-explorer-{}", std::process::id()));
+    let mut plan = plan;
+    let key = loaded.manifest.sign.as_ref();
+    if let Err(e) = kago::explorer_menu::pack::attach(&mut plan, &loaded.base, &work, key, &Tools) {
+        let _ = fs::remove_dir_all(&work);
+        return Err(e);
+    }
     println!(
         "installing {} {} for {}",
         plan.name, plan.version, plan.scope
@@ -100,8 +110,9 @@ pub fn install(args: &Args) -> Result<ExitCode, String> {
         platform::close_programs(&old.files())
             .map_err(|e| format!("cannot close the programs using {}: {e}", plan.name))?;
     }
-    let receipt = transaction::install(&plan, platform.as_ref(), &store, &runtime)
-        .map_err(|e| e.to_string())?;
+    let installed = transaction::install(&plan, platform.as_ref(), &store, &runtime);
+    let _ = fs::remove_dir_all(&work);
+    let receipt = installed.map_err(|e| e.to_string())?;
     if let Some(app) = receipt.roots.get(&kago::manifest::Root::App) {
         println!("installed to {}", app.display());
     }

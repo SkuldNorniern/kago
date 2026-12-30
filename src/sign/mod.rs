@@ -127,7 +127,15 @@ impl Signer {
 
 /// signtool: `KAGO_SIGNTOOL`, else the newest Windows SDK's, else PATH.
 fn signtool() -> Option<PathBuf> {
-    if let Some(tool) = std::env::var_os("KAGO_SIGNTOOL") {
+    sdk_tool("signtool", "KAGO_SIGNTOOL")
+}
+
+/// a Windows SDK tool like `signtool` or `makeappx`: the path in `env` when
+/// set, else the newest Windows SDK's x64 copy, else the one on PATH.
+#[must_use]
+pub fn sdk_tool(name: &str, env: &str) -> Option<PathBuf> {
+    let exe = format!("{name}.exe");
+    if let Some(tool) = std::env::var_os(env) {
         return Some(PathBuf::from(tool));
     }
     let kits = std::env::var_os("ProgramFiles(x86)")
@@ -137,7 +145,7 @@ fn signtool() -> Option<PathBuf> {
         let mut versions: Vec<PathBuf> = std::fs::read_dir(kits)
             .ok()?
             .filter_map(Result::ok)
-            .map(|e| e.path().join("x64").join("signtool.exe"))
+            .map(|e| e.path().join("x64").join(&exe))
             .filter(|p| p.is_file())
             .collect();
         versions.sort_by_key(|p| sdk_version(p));
@@ -146,7 +154,7 @@ fn signtool() -> Option<PathBuf> {
     newest.or_else(|| {
         std::env::var_os("PATH").and_then(|paths| {
             std::env::split_paths(&paths)
-                .map(|dir| dir.join("signtool.exe"))
+                .map(|dir| dir.join(&exe))
                 .find(|p| p.is_file())
         })
     })

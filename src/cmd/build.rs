@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use kago::container::{LicenseText, Setup, SetupBrand};
+use kago::explorer_menu::pack::Tools;
 use kago::format::ico::{self, IconGroup};
 use kago::format::setup;
 use kago::install::{InstallPlan, Sources, folder_name, hash};
@@ -84,6 +85,15 @@ fn write_setup(
         None => me,
     };
     let icon = icon(loaded, target)?;
+    // the explorer menu's package is signed with the Kagofile's key, else
+    // with the project's self-signed one; `--no-sign` builds use that too.
+    let explorer = out_dir.join(".kago-explorer");
+    let _explorer_cleanup = Scratch(vec![explorer.clone()]);
+    let key = signer
+        .is_some()
+        .then_some(loaded.manifest.sign.as_ref())
+        .flatten();
+    kago::explorer_menu::pack::attach(&mut plan, &loaded.base, &explorer, key, &Tools)?;
     if let Some((signer, true)) = signer {
         sign_programs(signer, &mut plan, &scratch)?;
     }

@@ -561,6 +561,23 @@ impl InstallPlan {
         })
     }
 
+    /// puts `ops` in front of the operation at `index`, the first of them
+    /// owned by `owner`. the choices' indexes move with them.
+    pub fn insert_before(&mut self, index: usize, ops: Vec<Operation>, owner: Option<&str>) {
+        let added = ops.len();
+        self.operations.splice(index..index, ops);
+        for choice in &mut self.choices {
+            for i in &mut choice.operations {
+                if *i >= index {
+                    *i += added;
+                }
+            }
+            if owner == Some(choice.id.as_str()) {
+                choice.operations.extend(index..index + added);
+            }
+        }
+    }
+
     /// the optional components an update or repair keeps: those installed,
     /// not those left out, and the defaults for ones that are new.
     /// `installed` and `offered` come from the receipt.

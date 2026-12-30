@@ -4,6 +4,7 @@
 
 mod identity;
 mod manifest;
+pub mod pack;
 
 pub use identity::{check_publisher, clsid, package_name};
 pub use manifest::{Sparse, manifest};
