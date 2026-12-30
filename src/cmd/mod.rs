@@ -112,12 +112,23 @@ pub fn run() -> ExitCode {
 /// <sha-1>` trusts the publisher certificate `publisher.cer` of the install,
 /// and only that, when it is the certificate with that thumbprint. an
 /// install for one person starts this after its UAC prompt.
+///
+/// the caller runs without rights and the file sits where the user can
+/// write, so neither is taken on its word: run from a setup, the thumbprint
+/// must be the one in the setup's own plan, fixed at build time and read
+/// from the running image, which can't change under it. `trust` then checks
+/// the file has that thumbprint.
 fn explorer_trust(rest: &[String]) -> Result<ExitCode, String> {
     let [file, thumbprint] = rest else {
         return Err("usage: kago explorer-trust <publisher.cer> <sha-1>".to_owned());
     };
     if !platform::is_elevated() {
         return Err("trusting a publisher needs administrator rights".to_owned());
+    }
+    if let Some(planned) = planned_thumbprint()
+        && !planned.eq_ignore_ascii_case(thumbprint)
+    {
+        return Err("that is not the publisher this setup was built with".to_owned());
     }
     if Path::new(file).file_name().and_then(|n| n.to_str())
         != Some(kago::explorer_menu::CERTIFICATE)
@@ -129,6 +140,24 @@ fn explorer_trust(rest: &[String]) -> Result<ExitCode, String> {
     }
     platform::host()?.trust_publisher(Path::new(file), thumbprint)?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// the publisher thumbprint in the running setup's own plan; none when
+/// this kago is not a setup (a `kago install` from the command line, where
+/// the person runs their own Kagofile).
+fn planned_thumbprint() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let embedded = kago::format::setup::embedded(&exe).ok()??;
+    let container = kago::container::Container::open(&exe, embedded.offset).ok()?;
+    container
+        .header
+        .plan
+        .operations
+        .iter()
+        .find_map(|op| match op {
+            kago::install::Operation::TrustPublisher { thumbprint, .. } => Some(thumbprint.clone()),
+            _ => None,
+        })
 }
 
 /// the elevated step of an explorer menu uninstall: `explorer-untrust <sha-1>`.
