@@ -10,6 +10,9 @@ publish = false
 
 # the crate is kago-setup on crates.io, where `kago` is taken; the library
 # and the command are still `kago`.
+[workspace]
+members = [".", "kago-explorer"]
+
 [lib]
 name = "kago"
 path = "src/lib.rs"
