@@ -26,6 +26,7 @@ pub(crate) use string_serde;
 pub mod bundle;
 pub mod container;
 pub mod diagnostic;
+pub mod explorer_menu;
 pub mod format;
 #[cfg(feature = "gui")]
 pub mod gui;
