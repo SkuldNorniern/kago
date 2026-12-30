@@ -120,6 +120,7 @@ impl Validator<'_> {
             prerequisites: Vec::new(),
             firewall: Vec::new(),
             drivers: Vec::new(),
+            explorer_menus: Vec::new(),
             changes: Vec::new(),
         };
         self.references(&manifest, &raw);

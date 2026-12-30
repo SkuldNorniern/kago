@@ -17,9 +17,9 @@ use crate::manifest::schema::{
 };
 use crate::manifest::source::{Source, SourceKind, Unpack};
 use crate::manifest::{
-    Brand, BuildStep, Change, Check, Command, Detect, Driver, Edit, Expect, Field, FieldKind,
-    FirewallRule, InputPage, Place, Prerequisite, Run, RunAt, Setting, Sign, SignKey, Suite,
-    TIMESTAMP, Value, parse_color,
+    Brand, BuildStep, Change, Check, Command, Detect, Driver, Edit, Expect, ExplorerMenu, Field,
+    FieldKind, FirewallRule, InputPage, MenuItem, Place, Prerequisite, Run, RunAt, Setting, Sign,
+    SignKey, Suite, TIMESTAMP, Value, parse_color,
 };
 use crate::package::{Arch, Artifact, Libc, Os};
 
@@ -44,6 +44,7 @@ const STATEMENTS: &[&str] = &[
     "update",
     "firewall",
     "driver",
+    "explorer",
     "json",
     "registry",
     "env",
@@ -70,6 +71,7 @@ pub struct Lowered {
     pub prerequisites: Vec<Prerequisite>,
     pub firewall: Vec<FirewallRule>,
     pub drivers: Vec<Driver>,
+    pub explorer_menus: Vec<ExplorerMenu>,
     pub changes: Vec<Change>,
     pub expects: Vec<Expect>,
     pub runs: Vec<Run>,
@@ -128,6 +130,7 @@ pub fn lower(
         update: None,
         firewall: Vec::new(),
         drivers: Vec::new(),
+        explorer_menus: Vec::new(),
         changes: Vec::new(),
         checks: BTreeMap::new(),
         library_checks: BTreeSet::new(),
@@ -214,6 +217,7 @@ struct Lower<'a> {
     update: Option<RawUpdate>,
     firewall: Vec<FirewallRule>,
     drivers: Vec<Driver>,
+    explorer_menus: Vec<ExplorerMenu>,
     changes: Vec<Change>,
     /// `check` definitions by id.
     checks: BTreeMap<String, Detect>,
@@ -323,6 +327,7 @@ impl Lower<'_> {
             "service" => self.service(node, scope),
             "firewall" => self.firewall_rule(node, scope),
             "driver" => self.driver(node, scope),
+            "explorer" => self.explorer(node, scope),
             "json" | "registry" | "env" => self.change(node, scope),
             "component" if scope.component.is_none() => self.component(node, scope),
             "when" => {
@@ -1215,6 +1220,95 @@ impl Lower<'_> {
             public,
             protocol,
             ports,
+            component: scope.component.as_ref().map(|c| c.get_ref().clone()),
+            when,
+            at: Location::at(self.file, self.source, node.at()),
+        });
+    }
+
+    /// `explorer menu "Title"`, with `run <program> [arguments]`, `on
+    /// files|folders|background` and `icon <path>` lines under it.
+    fn explorer(&mut self, node: &Node, scope: &Scope) {
+        let usage =
+            "expected `explorer menu \"Title\"`, with `run`, `on` and `icon` lines under it";
+        let [kind, title] = node.args() else {
+            return self.syntax(node.at(), usage);
+        };
+        if kind.text != "menu" || kind.quoted {
+            return self.syntax(kind.at, usage);
+        }
+        if let Err(e) = crate::manifest::check_title(&title.text) {
+            return self.error(diagnostic::MANIFEST_VALUE, title.at, e);
+        }
+        let mut program = None;
+        let mut arguments = Vec::new();
+        let mut icon = None;
+        let mut on: Vec<MenuItem> = Vec::new();
+        for child in &node.children {
+            self.no_children(child);
+            match (child.keyword(), child.args()) {
+                ("run", [first, rest @ ..]) if program.is_none() => {
+                    // Windows paths are written with `\`; the manifest's are `/`.
+                    match <crate::manifest::SemanticPath as std::str::FromStr>::from_str(&first.text.replace('\\', "/")) {
+                        Ok(path) => program = Some(path),
+                        Err(e) => self.error(
+                            diagnostic::MANIFEST_VALUE,
+                            first.at,
+                            format!("{e}; the program is a file the install puts in place, like `{{app}}\\ligase.exe`"),
+                        ),
+                    }
+                    arguments = rest.iter().map(|w| w.text.clone()).collect();
+                }
+                ("run", _) if program.is_some() => {
+                    self.syntax(child.at(), "an explorer menu runs one program");
+                }
+                ("icon", [path]) if icon.is_none() => {
+                    match <crate::manifest::SemanticPath as std::str::FromStr>::from_str(&path.text.replace('\\', "/")) {
+                        Ok(p) => icon = Some(p),
+                        Err(e) => self.error(diagnostic::MANIFEST_VALUE, path.at, e.to_string()),
+                    }
+                }
+                ("on", items) if !items.is_empty() => {
+                    for item in items {
+                        match item.text.parse::<MenuItem>() {
+                            Ok(m) if on.contains(&m) => self.error(
+                                diagnostic::MANIFEST_DUPLICATE,
+                                item.at,
+                                format!("`{}` twice", item.text),
+                            ),
+                            Ok(m) => on.push(m),
+                            Err(e) => self.error(diagnostic::MANIFEST_VALUE, item.at, e),
+                        }
+                    }
+                }
+                _ => self.syntax(
+                    child.at(),
+                    "expected `run <program> [arguments...]`, `on files|folders|background` or `icon <path>`",
+                ),
+            }
+        }
+        let Some(program) = program else {
+            return self.syntax(node.at(), "an explorer menu needs a `run <program>` line");
+        };
+        if on.is_empty() {
+            return self.syntax(
+                node.at(),
+                "an explorer menu needs an `on files|folders|background` line",
+            );
+        }
+        let when = self.when(scope, &[]);
+        let when = crate::manifest::selector::selector(
+            when.as_ref(),
+            self.file,
+            self.source,
+            &mut self.diagnostics,
+        );
+        self.explorer_menus.push(ExplorerMenu {
+            title: title.text.clone(),
+            program,
+            arguments,
+            icon,
+            on,
             component: scope.component.as_ref().map(|c| c.get_ref().clone()),
             when,
             at: Location::at(self.file, self.source, node.at()),
@@ -2181,6 +2275,7 @@ impl Lower<'_> {
             prerequisites: self.prerequisites,
             firewall: self.firewall,
             drivers: self.drivers,
+            explorer_menus: self.explorer_menus,
             changes: self.changes,
             expects: self.expects,
             runs: self.runs,

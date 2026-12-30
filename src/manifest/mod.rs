@@ -4,6 +4,7 @@ mod brand;
 mod change;
 mod check;
 mod driver;
+mod explorer;
 mod firewall;
 mod input;
 mod kagofile;
@@ -24,6 +25,7 @@ pub use brand::{Brand, parse_color};
 pub use change::{Change, Edit, Place, Value};
 pub use check::{Check, Detect};
 pub use driver::{Driver, check_hardware_id};
+pub use explorer::{ExplorerMenu, MenuItem, check_title};
 pub use firewall::{FirewallRule, Protocol, check_ports};
 pub use input::{Field, FieldKind, InputPage, Problem};
 pub(crate) use path::valid_segment;
@@ -90,6 +92,8 @@ pub struct Manifest {
     /// driver packages put into the driver store, with the devices they
     /// drive.
     pub drivers: Vec<Driver>,
+    /// entries in the top-level right-click menu of Windows 11's Explorer.
+    pub explorer_menus: Vec<ExplorerMenu>,
     /// values set in other programs' settings, the registry or the
     /// environment.
     pub changes: Vec<Change>,
@@ -178,6 +182,7 @@ impl Manifest {
             m.prerequisites = lowered.prerequisites;
             m.firewall = lowered.firewall;
             m.drivers = lowered.drivers;
+            m.explorer_menus = lowered.explorer_menus;
             m.changes = lowered.changes;
             m.expects = lowered.expects;
             m.runs = lowered.runs;
@@ -533,6 +538,31 @@ page other \"Other\"
                 m.is_none() && codes == [diagnostic::MANIFEST_VALUE],
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn explorer_menus_keep_their_program_arguments_and_places() {
+        let (m, codes) = check(&with(
+            "explorer menu \"Open with Aurea\"\n  run {app}\\bin\\aurea.exe \"%1\"\n  on folders background\n",
+        ));
+        assert!(codes.is_empty(), "{codes:?}");
+        let menus = m.unwrap().explorer_menus;
+        assert_eq!(menus[0].title, "Open with Aurea");
+        assert_eq!(menus[0].program.to_string(), "{app}/bin/aurea.exe");
+        assert_eq!(menus[0].arguments, ["%1"]);
+        assert_eq!(menus[0].on, [MenuItem::Folders, MenuItem::Background]);
+        assert_eq!(menus[0].component, None);
+        for bad in [
+            "explorer menu \"\"\n  run {app}/bin/aurea.exe\n  on files\n",
+            "explorer menu \"A\"\n  on files\n",
+            "explorer menu \"A\"\n  run {app}/bin/aurea.exe\n",
+            "explorer menu \"A\"\n  run {app}/bin/aurea.exe\n  on directory\n",
+            "explorer menu \"A\"\n  run {app}/bin/aurea.exe\n  on files files\n",
+            "explorer folder \"A\"\n  run {app}/bin/aurea.exe\n  on files\n",
+        ] {
+            let (m, codes) = check(&with(bad));
+            assert!(m.is_none() && !codes.is_empty(), "{bad}");
         }
     }
 
