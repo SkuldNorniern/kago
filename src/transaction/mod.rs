@@ -22,7 +22,7 @@ pub use store::Store;
 
 /// file name of a ready, signed uninstaller staged next to the runtime.
 pub const UNINSTALLER: &str = "uninstall-signed.exe";
-pub use verify::{Verified, verify};
+pub use verify::{Verified, verify, verify_platform};
 
 use crate::install::{InstallPlan, Operation, Scope, hash};
 use crate::manifest::Ownership;

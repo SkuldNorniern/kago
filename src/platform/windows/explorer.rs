@@ -252,6 +252,16 @@ pub fn register(name: &str, package: &Path, external: &Path) -> Result<String, S
         .ok_or_else(|| format!("{name} registered but cannot be found"))
 }
 
+/// whether a sparse package called `name` is registered for this user.
+///
+/// # Errors
+///
+/// when the packages cannot be listed.
+pub fn registered(name: &str) -> Result<bool, String> {
+    let manager = PackageManager::new().map_err(|e| format!("no package manager: {e}"))?;
+    Ok(!installed(&manager, name)?.is_empty())
+}
+
 /// removes the sparse packages called `name` for this user. gone already
 /// is fine.
 ///

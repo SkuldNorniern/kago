@@ -20,6 +20,33 @@ impl Verified {
     }
 }
 
+/// what the files cannot show: the explorer menu's package and the publisher
+/// trusted for it, as the platform reports them. returns what is missing.
+#[must_use]
+pub fn verify_platform(receipt: &Receipt, platform: &dyn crate::platform::Platform) -> Vec<String> {
+    let mut missing = Vec::new();
+    for resource in &receipt.resources {
+        match resource {
+            Resource::ExplorerPackage { name, .. } => {
+                match platform.explorer_package_registered(name) {
+                    Ok(true) => {}
+                    Ok(false) => missing.push(format!("explorer menu package {name}")),
+                    Err(e) => missing.push(format!("explorer menu package {name}: {e}")),
+                }
+            }
+            Resource::TrustedPublisher { thumbprint } => {
+                match platform.publisher_trusted(thumbprint) {
+                    Ok(true) => {}
+                    Ok(false) => missing.push(format!("trusted publisher {thumbprint}")),
+                    Err(e) => missing.push(format!("trusted publisher {thumbprint}: {e}")),
+                }
+            }
+            _ => {}
+        }
+    }
+    missing
+}
+
 /// checks every file, directory and shortcut the receipt owns. files
 /// users may change (config kept when modified, user data) only need to
 /// exist.

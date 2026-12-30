@@ -335,6 +335,10 @@ impl Platform for Windows {
         explorer::register(name, package, external)
     }
 
+    fn explorer_package_registered(&self, name: &str) -> Result<bool, String> {
+        explorer::registered(name)
+    }
+
     fn remove_explorer_package(&self, name: &str) -> Result<(), String> {
         explorer::remove(name)
     }

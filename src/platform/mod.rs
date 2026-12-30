@@ -276,6 +276,16 @@ pub trait Platform {
         Err("the explorer menu is Windows-only".to_owned())
     }
 
+    /// whether the sparse package `name` is registered for this user.
+    ///
+    /// # Errors
+    ///
+    /// when the packages cannot be listed here.
+    fn explorer_package_registered(&self, name: &str) -> Result<bool, String> {
+        let _ = name;
+        Ok(false)
+    }
+
     /// removes the sparse packages called `name` for this user. gone
     /// already is fine.
     ///

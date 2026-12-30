@@ -235,20 +235,21 @@ pub fn verify(args: &Args) -> Result<ExitCode, String> {
         return Err("usage: kago verify <package-id> [--scope user|machine]".to_owned());
     };
     let package = PackageId::new(id).map_err(|e| e.to_string())?;
-    let (_, store) = open(installed_scope(args, &package)?)?;
+    let (platform, store) = open(installed_scope(args, &package)?)?;
     let receipt = store
         .read_receipt(&package)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("{package} is not installed in this scope"))?;
     let v = transaction::verify(&receipt);
+    let platform_missing = transaction::verify_platform(&receipt, platform.as_ref());
     for m in &v.modified {
         println!("modified {m}");
     }
-    for m in &v.missing {
+    for m in v.missing.iter().chain(&platform_missing) {
         println!("missing  {m}");
     }
     println!("healthy  {} resources", v.healthy);
-    if v.is_healthy() {
+    if v.is_healthy() && platform_missing.is_empty() {
         Ok(ExitCode::SUCCESS)
     } else {
         println!("run the {} setup again to repair", receipt.name);

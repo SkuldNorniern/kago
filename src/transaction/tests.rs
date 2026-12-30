@@ -145,6 +145,14 @@ impl Platform for Fake {
         Ok(full)
     }
 
+    fn explorer_package_registered(&self, name: &str) -> Result<bool, String> {
+        Ok(self.explorer.borrow().contains_key(name))
+    }
+
+    fn publisher_trusted(&self, thumbprint: &str) -> Result<bool, String> {
+        Ok(self.trusted.borrow().contains(thumbprint))
+    }
+
     fn remove_explorer_package(&self, name: &str) -> Result<(), String> {
         self.explorer.borrow_mut().remove(name);
         Ok(())
@@ -1572,4 +1580,25 @@ fn explorer_manifest() -> String {
         "{}{EXPLORER}",
         MANIFEST.replace("  version 1.0.0\n", "  version 1.0.0\n  publisher Test\n")
     )
+}
+
+#[test]
+fn verify_reports_an_explorer_menu_that_windows_lost() {
+    let w = World::new("explorer-verify");
+    explorer_payload(&w);
+    let fake = Fake {
+        os: "10.0.26100",
+        ..Fake::new(w.dir.join("machine"))
+    };
+    let plan = w.plan_in(&explorer_manifest(), Scope::User);
+    let receipt = install(&plan, &fake, &w.store, &w.dir.join("kago.exe")).unwrap();
+    assert_eq!(verify_platform(&receipt, &fake), Vec::<String>::new());
+    fake.explorer.borrow_mut().clear();
+    let missing = verify_platform(&receipt, &fake);
+    assert!(
+        missing
+            .iter()
+            .any(|m| m.starts_with("explorer menu package")),
+        "{missing:?}"
+    );
 }
