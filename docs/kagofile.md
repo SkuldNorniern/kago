@@ -307,6 +307,34 @@ prerequisite tool "Tool Runtime"
 
 Exit codes 0, 3010 and 1641 (restart later) and 1638 (a newer one is there) count as installed. Uninstalling your app leaves prerequisites in place, since other programs may use them.
 
+## explorer menu (Windows 11)
+
+An entry in the top-level right-click menu of Windows 11's Explorer, not only under "Show more options":
+
+```
+component folders "Open folders with Ligase"
+  explorer menu "Open with Ligase"
+    run {app}\ligase.exe "%1"
+    on folders background
+```
+
+- `run <program> [arguments]` starts a file the package installs; `%1` is the clicked item. Windows-style `\` works in the program path, like `/`.
+- `on files|folders|background` (one or more): where the entry shows. `files` is any file, `folders` a folder, `background` the empty space inside a folder.
+- `icon <path>` (optional): an installed `.ico` for the entry; the program's own icon otherwise.
+- one `explorer menu` per package for now. A `component` or `when` limits it like any other line.
+- `publisher` is required. The package is signed for `CN=<publisher>`, so only letters, digits, spaces and `.-_` are taken.
+- Windows 11 only. On Windows 10 the entry is left out with a note at install. On macOS and Linux `kago build` warns and leaves it out. The classic `registry ... shell` lines keep working next to it.
+
+What the build and the install do:
+
+- the handler is `kago-explorer`, a dll in this repo. `kago build` builds it for the target with cargo, from kago's own source folder. `KAGO_EXPLORER_DLL` points at a built `kago_explorer.dll` instead, for a kago without the source. Without either, the build fails with the reason, and only when an explorer menu is used.
+- the entry is a sparse package: an msix holding only `AppxManifest.xml`, packed with `makeappx` and signed with `signtool`. `KAGO_MAKEAPPX` and `KAGO_SIGNTOOL` set the tools when the Windows SDK is somewhere unusual.
+- the signing key: with a `sign` block the Kagofile's certificate signs it, and its subject must be `CN=<publisher>` or the build stops and says so. Without one, kago makes a self-signed publisher once per project, in `.kago/explorer`, and reuses it. `.kago/` holds a private key: keep it out of git. `kago build` says when the package is self-signed.
+- the install puts `kago_explorer.dll`, `package.msix`, `logo.png`, `explorer-menu.cfg` and, when self-signed, `publisher.cer` in `{app}\explorer-menu`. The settings file names the program, its icon and the entry's title, and the handler reads it beside itself.
+- a self-signed publisher must be trusted on the machine before Windows takes the package. That needs administrator rights: an install for one person asks for the UAC prompt for this one step only. A real code-signing certificate needs no such step.
+- the package is registered for the person with `{app}` as its external location. An older registration of the same package is replaced first. The entry's class id comes from the package id and the title, so an update keeps it.
+- uninstall removes the registration, and the trust when the install added it. `verify` checks both.
+
 ## updates
 
 ```
