@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::install::{InstallPlan, Roots, Selection, resolve};
-use crate::manifest::{Context, Manifest, Root};
+use crate::manifest::{Context, Manifest, Root, SemanticPath};
 use crate::platform::Registration;
 
 /// platform that keeps PATH and registrations in memory and puts every
@@ -31,6 +31,13 @@ struct Fake {
     drivers: RefCell<BTreeMap<String, String>>,
     /// devices: instance id to hardware id.
     devices: RefCell<BTreeMap<String, String>>,
+    /// the windows build the machine runs.
+    os: &'static str,
+    /// trusted publisher thumbprints.
+    trusted: RefCell<BTreeSet<String>>,
+    /// sparse packages registered for the explorer menu, by name.
+    explorer: RefCell<BTreeMap<String, String>>,
+    fail_explorer: bool,
 }
 
 impl Fake {
@@ -49,6 +56,10 @@ impl Fake {
             values: RefCell::new(BTreeMap::new()),
             drivers: RefCell::new(BTreeMap::new()),
             devices: RefCell::new(BTreeMap::new()),
+            os: "10.0.19045",
+            trusted: RefCell::new(BTreeSet::new()),
+            explorer: RefCell::new(BTreeMap::new()),
+            fail_explorer: false,
         }
     }
 }
@@ -111,7 +122,32 @@ impl Platform for Fake {
     }
 
     fn os_version(&self) -> Option<String> {
-        Some("10.0.19045".into())
+        Some(self.os.into())
+    }
+
+    fn trust_publisher(&self, _: &Path, thumbprint: &str) -> Result<bool, String> {
+        Ok(self.trusted.borrow_mut().insert(thumbprint.to_owned()))
+    }
+
+    fn untrust_publisher(&self, thumbprint: &str) -> Result<(), String> {
+        self.trusted.borrow_mut().remove(thumbprint);
+        Ok(())
+    }
+
+    fn register_explorer_package(&self, name: &str, _: &Path, _: &Path) -> Result<String, String> {
+        if self.fail_explorer {
+            return Err("windows says no".into());
+        }
+        let full = format!("{name}_1.0.0.0_neutral__fake");
+        self.explorer
+            .borrow_mut()
+            .insert(name.to_owned(), full.clone());
+        Ok(full)
+    }
+
+    fn remove_explorer_package(&self, name: &str) -> Result<(), String> {
+        self.explorer.borrow_mut().remove(name);
+        Ok(())
     }
 
     fn satisfied(&self, _: &crate::manifest::Check) -> bool {
@@ -1438,4 +1474,102 @@ fn a_shared_setting_survives_moving_between_scopes() {
     assert!(held().is_some(), "set again");
     uninstall(&World::id(), &w.fake, &w.store).unwrap();
     assert_eq!(held(), None, "and owned by the new copy");
+}
+
+/// the explorer menu's files as the build puts them: a folder the Kagofile
+/// copies in, with the handler, the package, the logo and the certificate.
+const EXPLORER: &str = "copy payload/menu -> {app}/explorer-menu
+explorer menu \"Open with App\"
+  run {app}/app.exe \"%1\"
+  on folders background
+";
+
+fn explorer_payload(w: &World) {
+    fs::create_dir_all(w.dir.join("payload/menu")).unwrap();
+    for file in [
+        "kago_explorer.dll",
+        "package.msix",
+        "logo.png",
+        "publisher.cer",
+    ] {
+        fs::write(w.dir.join("payload/menu").join(file), file.as_bytes()).unwrap();
+    }
+}
+
+#[test]
+fn an_explorer_menu_comes_and_goes_on_windows_11() {
+    let w = World::new("explorer");
+    explorer_payload(&w);
+    let fake = Fake {
+        os: "10.0.26100",
+        ..Fake::new(w.dir.join("machine"))
+    };
+    let plan = w.plan_in(&explorer_manifest(), Scope::User);
+    let receipt = install(&plan, &fake, &w.store, &w.dir.join("kago.exe")).unwrap();
+    assert!(fake.explorer.borrow().contains_key("dev.test.app"));
+    assert_eq!(fake.trusted.borrow().len(), 1, "self-signed: trusted");
+    assert!(
+        receipt
+            .resources
+            .iter()
+            .any(|r| matches!(r, Resource::ExplorerPackage { .. }))
+    );
+    assert!(
+        receipt
+            .resources
+            .iter()
+            .any(|r| matches!(r, Resource::TrustedPublisher { .. }))
+    );
+    let cfg = receipt.absolute(
+        &"{app}/explorer-menu/explorer-menu.cfg"
+            .parse::<SemanticPath>()
+            .unwrap(),
+    );
+    let text = fs::read_to_string(cfg.expect("the settings file is recorded")).unwrap();
+    assert!(text.contains("title=Open with App"), "{text}");
+
+    uninstall(&World::id(), &fake, &w.store).unwrap();
+    assert!(fake.explorer.borrow().is_empty(), "the package is removed");
+    assert!(fake.trusted.borrow().is_empty(), "the trust is taken back");
+}
+
+#[test]
+fn a_failed_explorer_menu_takes_its_trust_and_settings_back() {
+    let w = World::new("explorer-fail");
+    explorer_payload(&w);
+    let fake = Fake {
+        os: "10.0.26100",
+        fail_explorer: true,
+        ..Fake::new(w.dir.join("machine"))
+    };
+    let plan = w.plan_in(&explorer_manifest(), Scope::User);
+    assert!(install(&plan, &fake, &w.store, &w.dir.join("kago.exe")).is_err());
+    assert!(
+        fake.trusted.borrow().is_empty(),
+        "the trust added here is taken back"
+    );
+    assert!(fake.explorer.borrow().is_empty());
+    assert!(
+        !w.dir
+            .join("machine/explorer-menu/explorer-menu.cfg")
+            .exists()
+    );
+}
+
+#[test]
+fn an_explorer_menu_is_left_out_before_windows_11() {
+    let w = World::new("explorer-win10");
+    explorer_payload(&w);
+    let fake = Fake::new(w.dir.join("machine"));
+    let plan = w.plan_in(&explorer_manifest(), Scope::User);
+    install(&plan, &fake, &w.store, &w.dir.join("kago.exe")).unwrap();
+    assert!(fake.explorer.borrow().is_empty());
+    assert!(fake.trusted.borrow().is_empty());
+}
+
+fn explorer_manifest() -> String {
+    format!(
+        "{}{EXPLORER}",
+        MANIFEST.replace("  version 1.0.0\n", "  version 1.0.0\n  publisher Test\n")
+    )
 }
